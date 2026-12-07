@@ -1,0 +1,6 @@
+{
+  "name": "NPD Tracker 2027",
+  "description": "ระบบติดตามสถานะการพัฒนาผลิตภัณฑ์ใหม่และการวางแผนออกสู่ตลาด ประจำปี 2027 เชื่อมต่อกับ Google Sheets",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

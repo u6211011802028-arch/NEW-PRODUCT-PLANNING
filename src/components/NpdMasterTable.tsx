@@ -1,0 +1,524 @@
+import React, { useMemo, useState } from 'react';
+import { ArrowUpDown, Edit3, Plus, Search, X } from 'lucide-react';
+import { NpdItem, NpdStatus } from '../types/npd';
+import { NPD_STATUS_OPTIONS, isCarryOver, isScheduled2027 } from '../data/initialNpdData';
+import { MetricFilterKey } from './NpdKpiStrip';
+
+interface NpdMasterTableProps {
+  items: NpdItem[];
+  metricFilter: MetricFilterKey;
+  brandFilter: string;
+  onBrandFilterChange: (brand: string) => void;
+  onClearMetricFilter: () => void;
+  onStatusChange: (id: string, status: NpdStatus) => void;
+  onSelectItem: (item: NpdItem) => void;
+  onCreateNew: () => void;
+}
+
+type SortField = 'seq' | 'brand' | 'targetLaunch' | 'status';
+
+function getStatusSelectClasses(status: NpdStatus): string {
+  switch (status) {
+    case 'Completed (เสร็จสิ้น)':
+      return 'border-emerald-300 bg-emerald-50/60 text-emerald-800';
+    case 'In Progress (กำลังดำเนินการ)':
+      return 'border-blue-300 bg-blue-50/60 text-blue-800';
+    case 'Pending (รอดำเนินการ)':
+      return 'border-amber-300 bg-amber-50/60 text-amber-800';
+    case 'Not started (ยังไม่เริ่ม)':
+    default:
+      return 'border-slate-300 bg-slate-50 text-slate-700';
+  }
+}
+
+export const NpdMasterTable: React.FC<NpdMasterTableProps> = ({
+  items,
+  metricFilter,
+  brandFilter,
+  onBrandFilterChange,
+  onClearMetricFilter,
+  onStatusChange,
+  onSelectItem,
+  onCreateNew,
+}) => {
+  const [searchQuery, setSearchQuery] = useState('');
+  const [typeFilter, setTypeFilter] = useState<string>('ALL');
+  const [purchaserFilter, setPurchaserFilter] = useState<string>('ALL');
+  const [sortField, setSortField] = useState<SortField>('seq');
+  const [sortAsc, setSortAsc] = useState(true);
+
+  const brands = useMemo(() => {
+    const set = new Set<string>();
+    items.forEach((i) => i.brand && set.add(i.brand));
+    return Array.from(set).sort();
+  }, [items]);
+
+  const purchasers = useMemo(() => {
+    const set = new Set<string>();
+    items.forEach((i) => i.purchaser && set.add(i.purchaser));
+    return Array.from(set).sort();
+  }, [items]);
+
+  const filteredItems = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+
+    const filtered = items.filter((item) => {
+      if (metricFilter === 'carryOver' && !isCarryOver(item.source)) return false;
+      if (
+        metricFilter === 'inProgress' &&
+        item.status !== 'In Progress (กำลังดำเนินการ)'
+      )
+        return false;
+      if (metricFilter === 'pending' && item.status !== 'Pending (รอดำเนินการ)')
+        return false;
+      if (
+        metricFilter === 'notStarted' &&
+        item.status !== 'Not started (ยังไม่เริ่ม)'
+      )
+        return false;
+      if (metricFilter === 'scheduled' && !isScheduled2027(item.targetLaunch))
+        return false;
+
+      if (brandFilter !== 'ALL' && item.brand !== brandFilter) return false;
+      if (typeFilter !== 'ALL' && item.type !== typeFilter) return false;
+      if (purchaserFilter !== 'ALL' && item.purchaser !== purchaserFilter)
+        return false;
+
+      if (q) {
+        const haystack = [
+          item.itemCode,
+          item.description,
+          item.brand,
+          item.concept,
+          item.vendor,
+          item.designer,
+          item.purchaser,
+          item.marketing,
+          item.remarks,
+        ]
+          .join(' ')
+          .toLowerCase();
+        if (!haystack.includes(q)) return false;
+      }
+
+      return true;
+    });
+
+    return [...filtered].sort((a, b) => {
+      let cmp = 0;
+      if (sortField === 'seq') {
+        cmp = a.seq - b.seq;
+      } else if (sortField === 'brand') {
+        cmp = a.brand.localeCompare(b.brand);
+      } else if (sortField === 'targetLaunch') {
+        const av = a.targetLaunch || '9999-99';
+        const bv = b.targetLaunch || '9999-99';
+        cmp = av.localeCompare(bv);
+      } else if (sortField === 'status') {
+        cmp = a.status.localeCompare(b.status);
+      }
+      return sortAsc ? cmp : -cmp;
+    });
+  }, [
+    items,
+    metricFilter,
+    brandFilter,
+    typeFilter,
+    purchaserFilter,
+    searchQuery,
+    sortField,
+    sortAsc,
+  ]);
+
+  const toggleSort = (field: SortField) => {
+    if (sortField === field) {
+      setSortAsc(!sortAsc);
+    } else {
+      setSortField(field);
+      setSortAsc(true);
+    }
+  };
+
+  const hasActiveFilters =
+    searchQuery.trim() !== '' ||
+    brandFilter !== 'ALL' ||
+    typeFilter !== 'ALL' ||
+    purchaserFilter !== 'ALL' ||
+    metricFilter !== 'all';
+
+  const resetAllFilters = () => {
+    setSearchQuery('');
+    onBrandFilterChange('ALL');
+    setTypeFilter('ALL');
+    setPurchaserFilter('ALL');
+    onClearMetricFilter();
+  };
+
+  return (
+    <div className="rounded-lg border border-slate-200 bg-white">
+      {/* Toolbar */}
+      <div className="flex flex-col gap-3 border-b border-slate-200 px-4 py-3.5 lg:flex-row lg:items-center lg:justify-between">
+        <div className="flex flex-1 flex-wrap items-center gap-2.5">
+          <div className="relative min-w-[240px] flex-1 sm:max-w-xs">
+            <Search
+              className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400"
+              aria-hidden="true"
+            />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="ค้นหารหัสสินค้า, ชื่อ, คอนเซปต์, ผู้ผลิต..."
+              className="w-full rounded-md border border-slate-300 bg-white py-2 pl-9 pr-8 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery('')}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                aria-label="ล้างคำค้นหา"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
+
+          <select
+            aria-label="กรองตามแบรนด์"
+            value={brandFilter}
+            onChange={(e) => onBrandFilterChange(e.target.value)}
+            className="rounded-md border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-700 focus:border-blue-600 focus:outline-none"
+          >
+            <option value="ALL">แบรนด์: ทั้งหมด</option>
+            {brands.map((b) => (
+              <option key={b} value={b}>
+                {b}
+              </option>
+            ))}
+          </select>
+
+          <select
+            aria-label="กรองตามประเภท"
+            value={typeFilter}
+            onChange={(e) => setTypeFilter(e.target.value)}
+            className="rounded-md border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-700 focus:border-blue-600 focus:outline-none"
+          >
+            <option value="ALL">ประเภท: ทั้งหมด</option>
+            <option value="NEW ITEM">NEW ITEM</option>
+            <option value="NEW LOOK">NEW LOOK</option>
+          </select>
+
+          <select
+            aria-label="กรองตามผู้จัดซื้อ"
+            value={purchaserFilter}
+            onChange={(e) => setPurchaserFilter(e.target.value)}
+            className="rounded-md border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-700 focus:border-blue-600 focus:outline-none"
+          >
+            <option value="ALL">จัดซื้อ: ทั้งหมด</option>
+            {purchasers.map((p) => (
+              <option key={p} value={p}>
+                {p}
+              </option>
+            ))}
+          </select>
+
+          {hasActiveFilters && (
+            <button
+              type="button"
+              onClick={resetAllFilters}
+              className="whitespace-nowrap rounded-md px-2.5 py-2 text-xs font-medium text-blue-700 transition-colors hover:bg-blue-50"
+            >
+              ล้างตัวกรอง
+            </button>
+          )}
+        </div>
+
+        <div className="flex items-center justify-between gap-3 lg:justify-end">
+          <span className="font-mono text-xs text-slate-500 tabular-nums">
+            แสดง {filteredItems.length} / {items.length} รายการ
+          </span>
+        </div>
+      </div>
+
+      {/* Data Grid */}
+      {filteredItems.length === 0 ? (
+        <div className="flex flex-col items-center justify-center px-6 py-16 text-center">
+          <p className="text-sm font-semibold text-slate-900">
+            ไม่พบรายการที่ตรงกับตัวกรอง
+          </p>
+          <p className="mt-1 text-xs text-slate-500">
+            ลองเปลี่ยนคำค้นหา ล้างตัวกรอง หรือเพิ่มรายการพัฒนาผลิตภัณฑ์ใหม่
+          </p>
+          <div className="mt-4 flex items-center gap-2.5">
+            {hasActiveFilters && (
+              <button
+                type="button"
+                onClick={resetAllFilters}
+                className="whitespace-nowrap rounded-md border border-slate-300 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
+              >
+                ล้างตัวกรองทั้งหมด
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onCreateNew}
+              className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-md bg-blue-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-800"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              เพิ่มรายการสินค้า
+            </button>
+          </div>
+        </div>
+      ) : (
+        <>
+          {/* Mobile App Card List */}
+          <div className="divide-y divide-slate-200 md:hidden">
+            {filteredItems.map((item) => (
+              <div key={item.id} className="space-y-2.5 p-4">
+                <div className="flex items-start justify-between gap-3">
+                  <button
+                    type="button"
+                    onClick={() => onSelectItem(item)}
+                    className="text-left text-sm font-semibold text-slate-900 hover:text-blue-700"
+                  >
+                    <span className="mr-1.5 font-mono text-xs text-slate-400 tabular-nums">
+                      {String(item.seq).padStart(2, '0')}
+                    </span>
+                    {item.description}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onSelectItem(item)}
+                    className="shrink-0 rounded border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                  >
+                    แก้ไข
+                  </button>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-500">
+                  <span className="font-medium text-slate-700">
+                    {item.brand || 'ไม่ระบุแบรนด์'}
+                  </span>
+                  {item.type && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span>{item.type}</span>
+                    </>
+                  )}
+                  {item.itemCode && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span className="font-mono text-slate-700">
+                        {item.itemCode}
+                      </span>
+                    </>
+                  )}
+                  {item.source && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span>{item.source}</span>
+                    </>
+                  )}
+                </div>
+
+                {item.concept && (
+                  <p className="line-clamp-2 text-xs text-slate-600">
+                    {item.concept}
+                  </p>
+                )}
+
+                <div className="flex items-center justify-between gap-2 pt-1">
+                  <select
+                    aria-label={`เปลี่ยนสถานะของ ${item.description}`}
+                    value={item.status}
+                    onChange={(e) =>
+                      onStatusChange(item.id, e.target.value as NpdStatus)
+                    }
+                    className={`rounded border px-2.5 py-1.5 text-xs font-medium focus:border-blue-600 focus:outline-none ${getStatusSelectClasses(
+                      item.status
+                    )}`}
+                  >
+                    {NPD_STATUS_OPTIONS.map((opt) => (
+                      <option key={opt} value={opt}>
+                        {opt}
+                      </option>
+                    ))}
+                  </select>
+                  <span className="font-mono text-xs text-slate-600 tabular-nums">
+                    {item.targetLaunch || 'ยังไม่ระบุวันขาย'}
+                  </span>
+                </div>
+              </div>
+            ))}
+          </div>
+
+          {/* Desktop Data Grid */}
+          <div className="hidden overflow-x-auto md:block">
+            <table className="w-full min-w-[1180px] border-collapse text-left">
+              <thead>
+              <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-600">
+                <th className="w-14 px-3.5 py-2.5">
+                  <button
+                    type="button"
+                    onClick={() => toggleSort('seq')}
+                    className="inline-flex items-center gap-1 hover:text-slate-900"
+                  >
+                    ลำดับ
+                    <ArrowUpDown className="h-3 w-3" />
+                  </button>
+                </th>
+                <th className="w-28 px-3 py-2.5">รหัสสินค้า</th>
+                <th className="min-w-[240px] px-3 py-2.5">
+                  รายละเอียดสินค้า & คอนเซปต์
+                </th>
+                <th className="w-28 px-3 py-2.5">
+                  <button
+                    type="button"
+                    onClick={() => toggleSort('brand')}
+                    className="inline-flex items-center gap-1 hover:text-slate-900"
+                  >
+                    แบรนด์ / ประเภท
+                    <ArrowUpDown className="h-3 w-3" />
+                  </button>
+                </th>
+                <th className="w-48 px-3 py-2.5">
+                  <button
+                    type="button"
+                    onClick={() => toggleSort('status')}
+                    className="inline-flex items-center gap-1 hover:text-slate-900"
+                  >
+                    สถานะ (Status)
+                    <ArrowUpDown className="h-3 w-3" />
+                  </button>
+                </th>
+                <th className="w-32 px-3 py-2.5">แหล่งที่มา</th>
+                <th className="w-40 px-3 py-2.5">ทีมผู้รับผิดชอบ</th>
+                <th className="w-28 px-3 py-2.5">ผู้ผลิต</th>
+                <th className="w-28 px-3 py-2.5">เสร็จออกแบบ</th>
+                <th className="w-28 px-3 py-2.5">
+                  <button
+                    type="button"
+                    onClick={() => toggleSort('targetLaunch')}
+                    className="inline-flex items-center gap-1 hover:text-slate-900"
+                  >
+                    เดือนเปิดตัว
+                    <ArrowUpDown className="h-3 w-3" />
+                  </button>
+                </th>
+                <th className="w-20 px-3 py-2.5 text-right">จัดการ</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-200 text-xs">
+              {filteredItems.map((item) => (
+                <tr
+                  key={item.id}
+                  className="transition-colors hover:bg-slate-50/80"
+                >
+                  <td className="px-3.5 py-2.5 font-mono text-slate-500 tabular-nums">
+                    {String(item.seq).padStart(2, '0')}
+                  </td>
+                  <td className="px-3 py-2.5 font-mono font-medium text-slate-800">
+                    {item.itemCode || (
+                      <span className="text-slate-300">—</span>
+                    )}
+                  </td>
+                  <td className="px-3 py-2.5">
+                    <button
+                      type="button"
+                      onClick={() => onSelectItem(item)}
+                      className="text-left font-medium text-slate-900 hover:text-blue-700"
+                    >
+                      {item.description}
+                    </button>
+                    {item.concept && (
+                      <p className="mt-0.5 line-clamp-1 text-[11px] text-slate-500">
+                        {item.concept}
+                      </p>
+                    )}
+                    {item.remarks && (
+                      <p className="mt-0.5 line-clamp-1 text-[11px] text-amber-700">
+                        หมายเหตุ: {item.remarks}
+                      </p>
+                    )}
+                  </td>
+                  <td className="px-3 py-2.5">
+                    <div className="font-semibold text-slate-900">
+                      {item.brand || '—'}
+                    </div>
+                    <div className="mt-0.5 text-[11px] text-slate-500">
+                      {[item.category, item.type].filter(Boolean).join(' · ')}
+                    </div>
+                  </td>
+                  <td className="px-3 py-2.5">
+                    <select
+                      aria-label={`เปลี่ยนสถานะของ ${item.description}`}
+                      value={item.status}
+                      onChange={(e) =>
+                        onStatusChange(item.id, e.target.value as NpdStatus)
+                      }
+                      className={`w-full rounded border px-2 py-1 text-[11px] font-medium focus:border-blue-600 focus:outline-none ${getStatusSelectClasses(
+                        item.status
+                      )}`}
+                    >
+                      {NPD_STATUS_OPTIONS.map((opt) => (
+                        <option key={opt} value={opt}>
+                          {opt}
+                        </option>
+                      ))}
+                    </select>
+                  </td>
+                  <td className="px-3 py-2.5 text-slate-600">
+                    {item.source || (
+                      <span className="text-slate-300">แผนใหม่</span>
+                    )}
+                  </td>
+                  <td className="px-3 py-2.5">
+                    <div className="text-[11px] text-slate-700">
+                      {[
+                        item.designer ? `D: ${item.designer}` : '',
+                        item.purchaser ? `P: ${item.purchaser}` : '',
+                      ]
+                        .filter(Boolean)
+                        .join(' · ') || '—'}
+                    </div>
+                    {item.marketing && (
+                      <div className="mt-0.5 text-[11px] text-slate-400">
+                        MKT: {item.marketing}
+                      </div>
+                    )}
+                  </td>
+                  <td className="px-3 py-2.5 text-slate-600">
+                    {item.vendor || <span className="text-slate-300">—</span>}
+                  </td>
+                  <td className="px-3 py-2.5 font-mono text-[11px] text-slate-600 tabular-nums">
+                    {item.processCompleted || (
+                      <span className="text-slate-300">—</span>
+                    )}
+                  </td>
+                  <td className="px-3 py-2.5 font-mono text-[11px] font-medium text-slate-800 tabular-nums">
+                    {item.targetLaunch || (
+                      <span className="font-sans font-normal text-slate-400">
+                        ยังไม่ระบุ
+                      </span>
+                    )}
+                  </td>
+                  <td className="px-3 py-2.5 text-right">
+                    <button
+                      type="button"
+                      onClick={() => onSelectItem(item)}
+                      className="inline-flex items-center gap-1 rounded border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 transition-colors hover:border-slate-300 hover:bg-slate-50"
+                    >
+                      <Edit3 className="h-3 w-3" />
+                      แก้ไข
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        </>
+      )}
+    </div>
+  );
+};
