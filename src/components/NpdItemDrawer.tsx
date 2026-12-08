@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Trash2, X } from 'lucide-react';
+import { Copy, Trash2, X } from 'lucide-react';
 import { NpdItem, NpdStatus } from '../types/npd';
 import { NPD_STATUS_OPTIONS } from '../data/initialNpdData';
 
@@ -10,6 +10,7 @@ interface NpdItemDrawerProps {
   onSave: (item: NpdItem) => void;
   onRequestDelete: (item: NpdItem) => void;
   onOpenFullPage?: (item: NpdItem) => void;
+  onDuplicateItem?: (item: NpdItem) => void;
 }
 
 const EMPTY_DRAFT = (nextSeq: number): NpdItem => ({
@@ -39,6 +40,7 @@ export const NpdItemDrawer: React.FC<NpdItemDrawerProps> = ({
   onSave,
   onRequestDelete,
   onOpenFullPage,
+  onDuplicateItem,
 }) => {
   const [draft, setDraft] = useState<NpdItem | null>(item);
   const [error, setError] = useState<string | null>(null);
@@ -353,6 +355,17 @@ export const NpdItemDrawer: React.FC<NpdItemDrawerProps> = ({
                     <Trash2 className="h-3.5 w-3.5" />
                     ลบรายการนี้
                   </button>
+                  {onDuplicateItem && (
+                    <button
+                      type="button"
+                      onClick={() => onDuplicateItem(draft)}
+                      className="inline-flex items-center gap-1 whitespace-nowrap rounded-md px-2.5 py-2 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-200/70"
+                      title="สร้างรายการใหม่โดยคัดลอกข้อมูลนี้"
+                    >
+                      <Copy className="h-3.5 w-3.5" />
+                      ทำสำเนา
+                    </button>
+                  )}
                   {onOpenFullPage && (
                     <button
                       type="button"

@@ -8,6 +8,7 @@ import {
   LogOut,
   PlusCircle,
   RefreshCw,
+  Unlink,
   Upload,
 } from 'lucide-react';
 import { NpdItem, SheetConnection, SheetTabInfo } from '../types/npd';
@@ -44,6 +45,7 @@ interface GoogleSheetsWorkspaceProps {
   ) => void;
   onExportCsv: () => void;
   onRequestImportCsv: (file: File) => void;
+  onDisconnectSheet: () => void;
 }
 
 export const GoogleSheetsWorkspace: React.FC<GoogleSheetsWorkspaceProps> = ({
@@ -62,6 +64,7 @@ export const GoogleSheetsWorkspace: React.FC<GoogleSheetsWorkspaceProps> = ({
   onRequestPushToSheet,
   onExportCsv,
   onRequestImportCsv,
+  onDisconnectSheet,
 }) => {
   const [newSheetTitle, setNewSheetTitle] = useState(
     'NEW PRODUCT PLANNING 2027 • NPD TRACKER'
@@ -232,7 +235,23 @@ export const GoogleSheetsWorkspace: React.FC<GoogleSheetsWorkspaceProps> = ({
                 <FolderSync className="h-3.5 w-3.5" />
                 อัปเดตขึ้น Sheet ({items.length} รายการ)
               </button>
+              <button
+                type="button"
+                disabled={isSyncing}
+                onClick={onDisconnectSheet}
+                className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-500 hover:bg-slate-50 hover:text-slate-800 disabled:opacity-50"
+                title="ยกเลิกการเชื่อมต่อสเปรดชีตนี้"
+              >
+                <Unlink className="h-3.5 w-3.5" />
+                ยกเลิกการเชื่อมต่อ
+              </button>
             </div>
+          </div>
+        )}
+
+        {(needsAuth || !accessToken) && (
+          <div className="mt-4 rounded-md border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900">
+            กรุณากดปุ่ม <strong>Sign in with Google</strong> ด้านบนก่อนสร้างไฟล์หรือเชื่อมต่อ Google Sheets (คุณยังสามารถนำเข้า/ส่งออกไฟล์ CSV ด้านล่างได้ทันที)
           </div>
         )}
       </div>

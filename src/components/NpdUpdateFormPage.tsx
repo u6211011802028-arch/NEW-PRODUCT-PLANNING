@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
   Check,
+  Copy,
   Edit3,
   FileSpreadsheet,
   Plus,
@@ -18,6 +19,7 @@ import { EMPTY_DRAFT } from './NpdItemDrawer';
 interface NpdUpdateFormPageProps {
   items: NpdItem[];
   initialSelectedId?: string | null;
+  onConsumeInitialSelection?: () => void;
   connection: SheetConnection | null;
   hasGoogleToken: boolean;
   isSyncing: boolean;
@@ -39,6 +41,7 @@ function getMissingFields(item: NpdItem): string[] {
 export const NpdUpdateFormPage: React.FC<NpdUpdateFormPageProps> = ({
   items,
   initialSelectedId,
+  onConsumeInitialSelection,
   connection,
   hasGoogleToken,
   isSyncing,
@@ -55,8 +58,9 @@ export const NpdUpdateFormPage: React.FC<NpdUpdateFormPageProps> = ({
   const [draft, setDraft] = useState<NpdItem>(() => EMPTY_DRAFT(items.length + 1));
   const [formError, setFormError] = useState<string | null>(null);
   const [savedFeedback, setSavedFeedback] = useState<string | null>(null);
+  const [confirmDiscard, setConfirmDiscard] = useState<boolean>(false);
 
-  // Open popup automatically if navigated with a specific item ID
+  // Open popup automatically once if navigated with a specific item ID
   useEffect(() => {
     if (initialSelectedId) {
       const target = items.find((i) => i.id === initialSelectedId);
@@ -66,10 +70,12 @@ export const NpdUpdateFormPage: React.FC<NpdUpdateFormPageProps> = ({
         setDraft({ ...target });
         setFormError(null);
         setSavedFeedback(null);
+        setConfirmDiscard(false);
         setIsModalOpen(true);
       }
+      onConsumeInitialSelection?.();
     }
-  }, [initialSelectedId, items]);
+  }, [initialSelectedId, items, onConsumeInitialSelection]);
 
   // Close popup if currently edited item was deleted
   useEffect(() => {
@@ -77,20 +83,9 @@ export const NpdUpdateFormPage: React.FC<NpdUpdateFormPageProps> = ({
     if (selectedId && !items.some((i) => i.id === selectedId)) {
       setIsModalOpen(false);
       setSelectedId(null);
+      setConfirmDiscard(false);
     }
   }, [items, selectedId, isModalOpen, isNewMode]);
-
-  // Escape key closes popup
-  useEffect(() => {
-    if (!isModalOpen) return;
-    const handleKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setIsModalOpen(false);
-      }
-    };
-    window.addEventListener('keydown', handleKey);
-    return () => window.removeEventListener('keydown', handleKey);
-  }, [isModalOpen]);
 
   const suggestions = useMemo(() => {
     const brands = new Set<string>(['SAKURA', 'I-PAINT']);
@@ -176,12 +171,29 @@ export const NpdUpdateFormPage: React.FC<NpdUpdateFormPageProps> = ({
     return JSON.stringify(draft) !== JSON.stringify(originalItem);
   }, [draft, originalItem, isNewMode, isModalOpen]);
 
+  // Escape key closes popup (guards unsaved edits)
+  useEffect(() => {
+    if (!isModalOpen) return;
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (isDirty) {
+          setConfirmDiscard(true);
+        } else {
+          setIsModalOpen(false);
+        }
+      }
+    };
+    window.addEventListener('keydown', handleKey);
+    return () => window.removeEventListener('keydown', handleKey);
+  }, [isModalOpen, isDirty]);
+
   const openItemPopup = (item: NpdItem) => {
     setSelectedId(item.id);
     setIsNewMode(false);
     setDraft({ ...item });
     setFormError(null);
     setSavedFeedback(null);
+    setConfirmDiscard(false);
     setIsModalOpen(true);
   };
 
@@ -191,6 +203,7 @@ export const NpdUpdateFormPage: React.FC<NpdUpdateFormPageProps> = ({
     setDraft(EMPTY_DRAFT(items.length + 1));
     setFormError(null);
     setSavedFeedback(null);
+    setConfirmDiscard(false);
     setIsModalOpen(true);
   };
 
@@ -228,12 +241,14 @@ export const NpdUpdateFormPage: React.FC<NpdUpdateFormPageProps> = ({
     onSaveItem(cleaned, isNewMode);
 
     if (mode === 'close') {
+      setConfirmDiscard(false);
       setIsModalOpen(false);
       return;
     }
 
     if (isNewMode) {
       setDraft(EMPTY_DRAFT(items.length + 2));
+      setConfirmDiscard(false);
       setSavedFeedback(`เพิ่ม "${cleaned.description}" แล้ว พร้อมกรอกรายการถัดไป`);
     } else {
       const currentIndex = filteredItems.findIndex((i) => i.id === cleaned.id);
@@ -244,11 +259,13 @@ export const NpdUpdateFormPage: React.FC<NpdUpdateFormPageProps> = ({
       if (nextItem) {
         setSelectedId(nextItem.id);
         setDraft({ ...nextItem });
+        setConfirmDiscard(false);
         setSavedFeedback(
           `บันทึก "${cleaned.description}" แล้ว — เปิดรายการลำดับที่ ${nextItem.seq}`
         );
       } else {
         setDraft(cleaned);
+        setConfirmDiscard(false);
         setSavedFeedback(
           `บันทึก "${cleaned.description}" แล้ว (เป็นรายการสุดท้ายในรายการที่กรอง)`
         );
@@ -259,11 +276,36 @@ export const NpdUpdateFormPage: React.FC<NpdUpdateFormPageProps> = ({
   const handleRevert = () => {
     setFormError(null);
     setSavedFeedback(null);
+    setConfirmDiscard(false);
     if (originalItem) {
       setDraft({ ...originalItem });
     } else {
       setDraft(EMPTY_DRAFT(items.length + 1));
     }
+  };
+
+  const requestCloseModal = () => {
+    if (isDirty) {
+      setConfirmDiscard(true);
+      return;
+    }
+    setConfirmDiscard(false);
+    setIsModalOpen(false);
+  };
+
+  const handleDuplicateCurrent = () => {
+    setSelectedId(null);
+    setIsNewMode(true);
+    setConfirmDiscard(false);
+    setFormError(null);
+    setDraft({
+      ...draft,
+      id: `npd-${Date.now()}`,
+      seq: items.length + 1,
+      itemCode: '',
+      description: `${draft.description} (สำเนา)`,
+    });
+    setSavedFeedback('คัดลอกข้อมูลเป็นรายการใหม่แล้ว แก้ไขชื่อ/รหัสแล้วกดบันทึกได้เลย');
   };
 
   return (
@@ -519,13 +561,40 @@ export const NpdUpdateFormPage: React.FC<NpdUpdateFormPageProps> = ({
 
               <button
                 type="button"
-                onClick={() => setIsModalOpen(false)}
+                onClick={requestCloseModal}
                 className="shrink-0 rounded-md p-1.5 text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-600"
                 aria-label="ปิดป็อปอัพ"
               >
                 <X className="h-5 w-5" />
               </button>
             </div>
+
+            {confirmDiscard && isDirty && (
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-200 bg-amber-50 px-5 py-2.5 text-xs text-amber-900 sm:px-6">
+                <span className="font-medium">
+                  คุณมีการแก้ไขที่ยังไม่ได้บันทึก ต้องการทิ้งการแก้ไขหรือไม่?
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDiscard(false)}
+                    className="rounded border border-amber-300 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
+                  >
+                    แก้ไขต่อ
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setConfirmDiscard(false);
+                      setIsModalOpen(false);
+                    }}
+                    className="rounded bg-amber-700 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-amber-800"
+                  >
+                    ทิ้งการแก้ไขและปิด
+                  </button>
+                </div>
+              </div>
+            )}
 
             {/* Modal Form Body & Footer */}
             <form
@@ -847,16 +916,26 @@ export const NpdUpdateFormPage: React.FC<NpdUpdateFormPageProps> = ({
 
               {/* Modal Sticky Footer */}
               <div className="flex shrink-0 flex-wrap items-center justify-between gap-2.5 border-t border-slate-200 bg-slate-50 px-5 py-3.5 sm:px-6">
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   {!isNewMode && originalItem && (
-                    <button
-                      type="button"
-                      onClick={() => onRequestDeleteItem(originalItem)}
-                      className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-md px-3 py-2 text-xs font-medium text-red-600 transition-colors hover:bg-red-50"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                      ลบรายการ
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => onRequestDeleteItem(originalItem)}
+                        className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-md px-3 py-2 text-xs font-medium text-red-600 transition-colors hover:bg-red-50"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        ลบรายการ
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleDuplicateCurrent}
+                        className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-md border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50"
+                      >
+                        <Copy className="h-3.5 w-3.5" />
+                        ทำสำเนา
+                      </button>
+                    </>
                   )}
                   {isDirty && (
                     <button
@@ -873,7 +952,7 @@ export const NpdUpdateFormPage: React.FC<NpdUpdateFormPageProps> = ({
                 <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
-                    onClick={() => setIsModalOpen(false)}
+                    onClick={requestCloseModal}
                     className="whitespace-nowrap rounded-md border border-slate-300 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50"
                   >
                     ปิด
@@ -883,7 +962,7 @@ export const NpdUpdateFormPage: React.FC<NpdUpdateFormPageProps> = ({
                     className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-md border border-blue-700 bg-white px-3.5 py-2 text-xs font-semibold text-blue-700 transition-colors hover:bg-blue-50"
                   >
                     <Save className="h-3.5 w-3.5" />
-                    {isNewMode ? 'บันทึกและปิด' : 'บันทึกและปิด'}
+                    บันทึกและปิด
                   </button>
                   <button
                     type="button"

@@ -1,6 +1,6 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Calendar } from 'lucide-react';
-import { NpdItem } from '../types/npd';
+import { NpdItem, NpdStatus } from '../types/npd';
 
 interface NpdRoadmapViewProps {
   items: NpdItem[];
@@ -8,24 +8,51 @@ interface NpdRoadmapViewProps {
 }
 
 const MONTHS_2027 = [
-  { key: '2027-01', label: 'มกราคม 2027', short: 'Jan' },
-  { key: '2027-02', label: 'กุมภาพันธ์ 2027', short: 'Feb' },
-  { key: '2027-03', label: 'มีนาคม 2027', short: 'Mar' },
-  { key: '2027-04', label: 'เมษายน 2027', short: 'Apr' },
-  { key: '2027-05', label: 'พฤษภาคม 2027', short: 'May' },
-  { key: '2027-06', label: 'มิถุนายน 2027', short: 'Jun' },
-  { key: '2027-07', label: 'กรกฎาคม 2027', short: 'Jul' },
-  { key: '2027-08', label: 'สิงหาคม 2027', short: 'Aug' },
-  { key: '2027-09', label: 'กันยายน 2027', short: 'Sep' },
-  { key: '2027-10', label: 'ตุลาคม 2027', short: 'Oct' },
-  { key: '2027-11', label: 'พฤศจิกายน 2027', short: 'Nov' },
-  { key: '2027-12', label: 'ธันวาคม 2027', short: 'Dec' },
+  { key: '2027-01', label: 'มกราคม 2027' },
+  { key: '2027-02', label: 'กุมภาพันธ์ 2027' },
+  { key: '2027-03', label: 'มีนาคม 2027' },
+  { key: '2027-04', label: 'เมษายน 2027' },
+  { key: '2027-05', label: 'พฤษภาคม 2027' },
+  { key: '2027-06', label: 'มิถุนายน 2027' },
+  { key: '2027-07', label: 'กรกฎาคม 2027' },
+  { key: '2027-08', label: 'สิงหาคม 2027' },
+  { key: '2027-09', label: 'กันยายน 2027' },
+  { key: '2027-10', label: 'ตุลาคม 2027' },
+  { key: '2027-11', label: 'พฤศจิกายน 2027' },
+  { key: '2027-12', label: 'ธันวาคม 2027' },
 ];
+
+function getStatusToneText(status: NpdStatus): string {
+  switch (status) {
+    case 'Completed (เสร็จสิ้น)':
+      return 'text-emerald-700';
+    case 'In Progress (กำลังดำเนินการ)':
+      return 'text-blue-700';
+    case 'Pending (รอดำเนินการ)':
+      return 'text-amber-700';
+    case 'Not started (ยังไม่เริ่ม)':
+    default:
+      return 'text-slate-500';
+  }
+}
 
 export const NpdRoadmapView: React.FC<NpdRoadmapViewProps> = ({
   items,
   onSelectItem,
 }) => {
+  const [brandFilter, setBrandFilter] = useState<string>('ALL');
+
+  const brands = useMemo(() => {
+    const set = new Set<string>();
+    items.forEach((i) => i.brand && set.add(i.brand));
+    return Array.from(set).sort();
+  }, [items]);
+
+  const filteredItems = useMemo(() => {
+    if (brandFilter === 'ALL') return items;
+    return items.filter((i) => i.brand === brandFilter);
+  }, [items, brandFilter]);
+
   const grouped = useMemo(() => {
     const byMonth: Record<string, NpdItem[]> = {};
     MONTHS_2027.forEach((m) => {
@@ -33,7 +60,7 @@ export const NpdRoadmapView: React.FC<NpdRoadmapViewProps> = ({
     });
     const unscheduled: NpdItem[] = [];
 
-    items.forEach((item) => {
+    filteredItems.forEach((item) => {
       const m = (item.targetLaunch || '').trim();
       if (m && byMonth[m]) {
         byMonth[m].push(item);
@@ -43,24 +70,55 @@ export const NpdRoadmapView: React.FC<NpdRoadmapViewProps> = ({
     });
 
     return { byMonth, unscheduled };
-  }, [items]);
+  }, [filteredItems]);
 
   return (
     <div className="space-y-6">
       <div className="rounded-lg border border-slate-200 bg-white">
-        <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-5 py-3.5">
           <div>
             <h2 className="text-sm font-semibold text-slate-900">
               แผนการเปิดตัวสินค้ารายเดือน (2027 Launch Roadmap)
             </h2>
             <p className="mt-0.5 text-xs text-slate-500">
-              คลิกที่รายการเพื่อกำหนดเดือนเปิดตัวหรือวันที่ออกแบบเสร็จ
+              คลิกที่รายการเพื่อกำหนดเดือนเปิดตัว วันที่ออกแบบเสร็จ หรือสถานะสินค้า
             </p>
           </div>
-          <span className="font-mono text-xs text-slate-600 tabular-nums">
-            กำหนดขายแล้ว {items.length - grouped.unscheduled.length} /{' '}
-            {items.length} รายการ
-          </span>
+
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="flex items-center gap-1 rounded-md bg-slate-100 p-1">
+              <button
+                type="button"
+                onClick={() => setBrandFilter('ALL')}
+                className={`whitespace-nowrap rounded px-2.5 py-1 text-xs font-medium transition-colors ${
+                  brandFilter === 'ALL'
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                ทุกแบรนด์
+              </button>
+              {brands.map((b) => (
+                <button
+                  key={b}
+                  type="button"
+                  onClick={() => setBrandFilter(b)}
+                  className={`whitespace-nowrap rounded px-2.5 py-1 text-xs font-medium transition-colors ${
+                    brandFilter === b
+                      ? 'bg-white text-slate-900 shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {b}
+                </button>
+              ))}
+            </div>
+
+            <span className="font-mono text-xs text-slate-600 tabular-nums">
+              กำหนดขายแล้ว {filteredItems.length - grouped.unscheduled.length}{' '}
+              / {filteredItems.length} รายการ
+            </span>
+          </div>
         </div>
 
         <div className="grid grid-cols-1 divide-y divide-slate-200 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 xl:divide-x">
@@ -116,8 +174,15 @@ export const NpdRoadmapView: React.FC<NpdRoadmapViewProps> = ({
                             </>
                           )}
                         </div>
+                        <div
+                          className={`mt-1 text-[11px] font-medium ${getStatusToneText(
+                            item.status
+                          )}`}
+                        >
+                          {item.status}
+                        </div>
                         {item.processCompleted && (
-                          <div className="mt-1.5 flex items-center gap-1 font-mono text-[11px] text-amber-700 tabular-nums">
+                          <div className="mt-1 flex items-center gap-1 font-mono text-[11px] text-amber-700 tabular-nums">
                             <Calendar className="h-3 w-3" />
                             <span>ออกแบบเสร็จ: {item.processCompleted}</span>
                           </div>
@@ -175,12 +240,10 @@ export const NpdRoadmapView: React.FC<NpdRoadmapViewProps> = ({
                   <span>{item.brand}</span>
                   <span aria-hidden="true">·</span>
                   <span>{item.type}</span>
-                  {item.source && (
-                    <>
-                      <span aria-hidden="true">·</span>
-                      <span>{item.source}</span>
-                    </>
-                  )}
+                  <span aria-hidden="true">·</span>
+                  <span className={getStatusToneText(item.status)}>
+                    {item.status}
+                  </span>
                   <span aria-hidden="true">·</span>
                   <span className="text-blue-700">คลิกเพื่อกำหนดเดือน</span>
                 </div>

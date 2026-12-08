@@ -17,6 +17,15 @@ interface NpdMasterTableProps {
 
 type SortField = 'seq' | 'brand' | 'targetLaunch' | 'status';
 
+const METRIC_LABELS: Record<MetricFilterKey, string> = {
+  all: '',
+  carryOver: 'ยกยอดจากปี 69',
+  inProgress: 'กำลังดำเนินการ',
+  pending: 'รอดำเนินการ',
+  notStarted: 'ยังไม่เริ่ม',
+  scheduled: 'ระบุวันขายปี 2027',
+};
+
 function getStatusSelectClasses(status: NpdStatus): string {
   switch (status) {
     case 'Completed (เสร็จสิ้น)':
@@ -233,7 +242,17 @@ export const NpdMasterTable: React.FC<NpdMasterTableProps> = ({
           )}
         </div>
 
-        <div className="flex items-center justify-between gap-3 lg:justify-end">
+        <div className="flex flex-wrap items-center justify-between gap-3 lg:justify-end">
+          {metricFilter !== 'all' && (
+            <button
+              type="button"
+              onClick={onClearMetricFilter}
+              className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-md border border-blue-200 bg-blue-50 px-2.5 py-1 text-[11px] font-medium text-blue-800 hover:bg-blue-100"
+            >
+              <span>กลุ่ม: {METRIC_LABELS[metricFilter]}</span>
+              <X className="h-3 w-3" />
+            </button>
+          )}
           <span className="font-mono text-xs text-slate-500 tabular-nums">
             แสดง {filteredItems.length} / {items.length} รายการ
           </span>

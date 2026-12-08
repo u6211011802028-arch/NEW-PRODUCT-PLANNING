@@ -556,6 +556,25 @@ export default function App() {
     setDrawerItem(item);
   };
 
+  const handleDuplicateFromDrawer = (sourceItem: NpdItem) => {
+    setIsCreatingNew(true);
+    setDrawerItem({
+      ...sourceItem,
+      id: `npd-${Date.now()}`,
+      seq: items.length + 1,
+      itemCode: '',
+      description: `${sourceItem.description} (สำเนา)`,
+    });
+  };
+
+  const handleDisconnectSheet = () => {
+    setConnection(null);
+    setNotice({
+      type: 'success',
+      message: 'ยกเลิกการเชื่อมต่อไฟล์ Google Sheets เรียบร้อยแล้ว',
+    });
+  };
+
   const navItems: Array<{
     key: ActiveView;
     label: string;
@@ -754,6 +773,38 @@ export default function App() {
                 );
               })}
             </nav>
+            <div className="space-y-3 border-t border-slate-200 p-4">
+              {needsAuth || !accessToken ? (
+                <GoogleSignInButton
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    handleLogin();
+                  }}
+                  disabled={isLoggingIn}
+                  label={isLoggingIn ? 'Signing in...' : 'Sign in with Google'}
+                />
+              ) : (
+                <div className="text-xs text-slate-600">
+                  <div className="truncate font-semibold text-slate-900">
+                    {user?.displayName || 'Google Connected'}
+                  </div>
+                  <div className="truncate text-[11px] text-slate-500">
+                    {user?.email}
+                  </div>
+                </div>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  handleRequestResetSample();
+                }}
+                className="inline-flex w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-md border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-600 hover:bg-slate-50"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                รีเซ็ตข้อมูลตั้งต้น 2027
+              </button>
+            </div>
           </aside>
         </div>
       )}
@@ -886,6 +937,7 @@ export default function App() {
             <NpdUpdateFormPage
               items={items}
               initialSelectedId={updateSelectedId}
+              onConsumeInitialSelection={() => setUpdateSelectedId(null)}
               connection={connection}
               hasGoogleToken={Boolean(accessToken)}
               isSyncing={isSyncing}
@@ -933,6 +985,7 @@ export default function App() {
               onRequestPushToSheet={handleRequestPushToSheet}
               onExportCsv={handleExportCsv}
               onRequestImportCsv={handleRequestImportCsv}
+              onDisconnectSheet={handleDisconnectSheet}
             />
           )}
           </div>
@@ -1011,6 +1064,7 @@ export default function App() {
         }}
         onSave={handleSaveItem}
         onRequestDelete={handleRequestDeleteItem}
+        onDuplicateItem={handleDuplicateFromDrawer}
         onOpenFullPage={(item) => {
           setUpdateSelectedId(item.id);
           setDrawerItem(null);

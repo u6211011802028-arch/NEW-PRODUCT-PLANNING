@@ -377,39 +377,69 @@ export function computeMetrics(items: NpdItem[]): NpdMetrics {
   };
 }
 
-export function parseCsvLine(line: string): string[] {
-  const result: string[] = [];
-  let current = '';
+function normalizeTargetMonth(raw: string): string {
+  const val = (raw || '').trim();
+  if (!val) return '';
+  const match = val.match(/^(\d{4})-(\d{1,2})(?:-\d{1,2})?$/);
+  if (match) {
+    return `${match[1]}-${match[2].padStart(2, '0')}`;
+  }
+  return val;
+}
+
+export function parseCsvRows(csvText: string): string[][] {
+  const cleanText = csvText.replace(/^\uFEFF/, '');
+  const rows: string[][] = [];
+  let currentRow: string[] = [];
+  let currentCell = '';
   let inQuotes = false;
 
-  for (let i = 0; i < line.length; i++) {
-    const char = line[i];
+  for (let i = 0; i < cleanText.length; i++) {
+    const char = cleanText[i];
+    const next = cleanText[i + 1];
+
     if (char === '"') {
-      if (inQuotes && line[i + 1] === '"') {
-        current += '"';
+      if (inQuotes && next === '"') {
+        currentCell += '"';
         i++;
       } else {
         inQuotes = !inQuotes;
       }
     } else if (char === ',' && !inQuotes) {
-      result.push(current.trim());
-      current = '';
+      currentRow.push(currentCell.trim());
+      currentCell = '';
+    } else if ((char === '\r' || char === '\n') && !inQuotes) {
+      if (char === '\r' && next === '\n') {
+        i++;
+      }
+      currentRow.push(currentCell.trim());
+      if (currentRow.some((cell) => cell.length > 0)) {
+        rows.push(currentRow);
+      }
+      currentRow = [];
+      currentCell = '';
     } else {
-      current += char;
+      currentCell += char;
     }
   }
-  result.push(current.trim());
-  return result;
+
+  currentRow.push(currentCell.trim());
+  if (currentRow.some((cell) => cell.length > 0)) {
+    rows.push(currentRow);
+  }
+
+  return rows;
 }
 
 export function parseRowsToNpdItems(rows: string[][]): NpdItem[] {
   if (!rows || rows.length === 0) return [];
 
-  // Locate header row (handles both row 1 headers and the 7-row sheet template)
+  // Locate header row (handles both row 1 headers and the 7-row sheet template, Thai or English)
   let headerIdx = rows.findIndex(
     (r) =>
       r.some((cell) => (cell || '').includes('รายละเอียดสินค้า')) ||
-      r.some((cell) => (cell || '').includes('รหัสสินค้า'))
+      r.some((cell) => (cell || '').includes('รหัสสินค้า')) ||
+      r.some((cell) => (cell || '').toLowerCase().includes('description'))
   );
   if (headerIdx === -1) headerIdx = 0;
 
@@ -423,9 +453,12 @@ export function parseRowsToNpdItems(rows: string[][]): NpdItem[] {
     const firstCell = (row[0] || '').trim();
     const descCell = (row[2] || '').trim();
 
-    // Stop or skip summary/total footer rows and empty rows
+    // Skip summary/total footer rows and empty rows
     if (!firstCell && !descCell) continue;
-    if (firstCell.includes('รวมทั้งสิ้น') || descCell.includes('รายการ') && !firstCell.match(/^\d+$/)) {
+    if (
+      firstCell.includes('รวมทั้งสิ้น') ||
+      (descCell.includes('รายการ') && !firstCell.match(/^\d+$/))
+    ) {
       continue;
     }
     if (!descCell && !(row[1] || '').trim()) continue;
@@ -447,7 +480,7 @@ export function parseRowsToNpdItems(rows: string[][]): NpdItem[] {
       marketing: (row[11] || '').trim(),
       vendor: (row[12] || '').trim(),
       processCompleted: (row[13] || '').trim(),
-      targetLaunch: (row[14] || '').trim(),
+      targetLaunch: normalizeTargetMonth(row[14] || ''),
       remarks: (row[15] || '').trim(),
     });
   }
@@ -456,8 +489,7 @@ export function parseRowsToNpdItems(rows: string[][]): NpdItem[] {
 }
 
 export function parseCsvToNpdItems(csvText: string): NpdItem[] {
-  const lines = csvText.split(/\r?\n/).filter((l) => l.trim().length > 0);
-  const rows = lines.map(parseCsvLine);
+  const rows = parseCsvRows(csvText);
   return parseRowsToNpdItems(rows);
 }
 
