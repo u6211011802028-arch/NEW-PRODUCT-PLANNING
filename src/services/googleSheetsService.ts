@@ -288,7 +288,8 @@ export const APPS_SCRIPT_CODE = `function doGet(e) {
 function doPost(e) {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
   var payload = JSON.parse((e && e.postData && e.postData.contents) ? e.postData.contents : '{}');
-  var sheet = payload.sheetTitle ? ss.getSheetByName(payload.sheetTitle) : ss.getSheets()[0];
+  var reqTitle = payload.sheetTitle ? String(payload.sheetTitle).trim() : '';
+  var sheet = reqTitle ? ss.getSheetByName(reqTitle) : ss.getSheets()[0];
   if (!sheet) sheet = ss.getSheets()[0];
 
   var rows = Array.isArray(payload.values) ? payload.values : [];
@@ -303,6 +304,8 @@ function doPost(e) {
     });
     sheet.getRange(1, 1, normalized.length, 16).setValues(normalized);
   }
+
+  SpreadsheetApp.flush();
 
   return ContentService.createTextOutput(JSON.stringify({
     ok: true,
@@ -444,6 +447,14 @@ export async function writeNpdToAppsScript(
 
   const text = await res.text();
   if (!res.ok || text.trim().startsWith('<')) {
+    if (
+      text.includes('doPost') ||
+      text.toLowerCase().includes('script function not found')
+    ) {
+      throw new Error(
+        'Apps Script ยังไม่มีฟังก์ชัน doPost หรือยังไม่ได้ Deploy เวอร์ชันใหม่ กรุณาวางโค้ดชุดล่าสุดใน Apps Script แล้วกด Deploy > Manage deployments > แก้ไข > เลือก Version: New version'
+      );
+    }
     throw new Error(
       'ไม่สามารถเขียนข้อมูลผ่าน Apps Script ได้ กรุณาตรวจสอบสิทธิ์ผู้ Deploy และตั้งค่า Who has access เป็น "Anyone"'
     );

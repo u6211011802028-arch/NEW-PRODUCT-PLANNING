@@ -63,6 +63,7 @@ import npdAppIcon from './assets/images/npd_app_icon_1796873368345.jpg';
 
 const ITEMS_STORAGE_KEY = 'npd_2027_items_v1';
 const CONNECTION_STORAGE_KEY = 'npd_2027_sheet_conn_v1';
+const PENDING_SYNC_STORAGE_KEY = 'npd_2027_pending_sync_v1';
 const BRANDS_STORAGE_KEY = 'npd_2027_brands_v1';
 const CATEGORIES_STORAGE_KEY = 'npd_2027_categories_v1';
 const DESIGNERS_STORAGE_KEY = 'npd_2027_designers_v1';
@@ -206,9 +207,28 @@ export default function App() {
 
   // Sync & Confirmation State
   const [isSyncing, setIsSyncing] = useState(false);
+  const [hasPendingSync, setHasPendingSync] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(PENDING_SYNC_STORAGE_KEY) === 'true';
+    } catch {
+      return false;
+    }
+  });
   const [confirmConfig, setConfirmConfig] =
     useState<ConfirmationConfig | null>(null);
   const [notice, setNotice] = useState<NoticeState | null>(null);
+
+  useEffect(() => {
+    try {
+      if (hasPendingSync) {
+        localStorage.setItem(PENDING_SYNC_STORAGE_KEY, 'true');
+      } else {
+        localStorage.removeItem(PENDING_SYNC_STORAGE_KEY);
+      }
+    } catch {
+      // ignore quota errors
+    }
+  }, [hasPendingSync]);
 
   useEffect(() => {
     try {
@@ -307,6 +327,9 @@ export default function App() {
   const isEditingBusyRef = useRef<boolean>(false);
   isEditingBusyRef.current =
     Boolean(drawerItem) || Boolean(confirmConfig) || isUpdateModalOpen;
+  const hasPendingSyncRef = useRef<boolean>(hasPendingSync);
+  hasPendingSyncRef.current = hasPendingSync;
+  const writeInFlightCountRef = useRef<number>(0);
   const lastWriteAtRef = useRef<number>(0);
   const lastPullAtRef = useRef<number>(0);
   const pullInFlightRef = useRef<boolean>(false);
@@ -314,8 +337,24 @@ export default function App() {
   const runLivePullFromConnection = async (silent: boolean) => {
     const conn = connectionRef.current;
     if (!conn || conn.autoPullOnLoad === false) return;
-    if (pullInFlightRef.current) return;
-    if (silent && (isEditingBusyRef.current || Date.now() - lastWriteAtRef.current < 5000)) {
+    if (pullInFlightRef.current || writeInFlightCountRef.current > 0) return;
+
+    // Never overwrite unsaved local edits with older Google Sheet data
+    if (hasPendingSyncRef.current) {
+      if (!silent) {
+        setNotice({
+          type: 'error',
+          message:
+            'มีข้อมูลที่แก้ไขไว้ในแอปและยังไม่ได้บันทึกลง Google Sheet — กรุณากด "บันทึกลง Sheet ตอนนี้" เพื่อป้องกันข้อมูลหาย',
+        });
+      }
+      return;
+    }
+
+    if (
+      silent &&
+      (isEditingBusyRef.current || Date.now() - lastWriteAtRef.current < 15000)
+    ) {
       return;
     }
 
@@ -357,7 +396,12 @@ export default function App() {
         );
       }
 
-      if (isEditingBusyRef.current || Date.now() - lastWriteAtRef.current < 4000) {
+      if (
+        writeInFlightCountRef.current > 0 ||
+        hasPendingSyncRef.current ||
+        isEditingBusyRef.current ||
+        Date.now() - lastWriteAtRef.current < 15000
+      ) {
         return;
       }
 
@@ -405,8 +449,20 @@ export default function App() {
   };
 
   useEffect(() => {
-    // Initial pull on mount when connected
-    void runLivePullFromConnection(false);
+    // Initial pull on mount when connected (or auto-push pending local changes if writable)
+    if (
+      hasPendingSyncRef.current &&
+      connectionRef.current?.autoSyncOnEdit &&
+      connectionRef.current.mode === 'apps_script' &&
+      connectionRef.current.appsScriptUrl
+    ) {
+      void syncViaAppsScriptIfEnabled(
+        itemsRef.current,
+        'ซิงค์ข้อมูลที่ค้างอยู่'
+      );
+    } else {
+      void runLivePullFromConnection(false);
+    }
 
     const handleVisibilityOrFocus = () => {
       if (document.visibilityState !== 'visible') return;
@@ -552,11 +608,23 @@ export default function App() {
       const result = await googleSignIn(user?.email || undefined);
       setUser(result.user);
       setAccessToken(result.accessToken);
+      accessTokenRef.current = result.accessToken;
       setNeedsAuth(false);
-      setNotice({
-        type: 'success',
-        message: `เชื่อมต่อบัญชี Google (${result.user.email || result.user.displayName}) สำเร็จ`,
-      });
+      if (
+        hasPendingSyncRef.current &&
+        connectionRef.current?.mode === 'oauth' &&
+        connectionRef.current.autoSyncOnEdit
+      ) {
+        void syncViaAppsScriptIfEnabled(
+          itemsRef.current,
+          'เชื่อมต่อ Google และซิงค์ข้อมูลที่ค้างไว้'
+        );
+      } else {
+        setNotice({
+          type: 'success',
+          message: `เชื่อมต่อบัญชี Google (${result.user.email || result.user.displayName}) สำเร็จ`,
+        });
+      }
     } catch (err) {
       setNotice({
         type: 'error',
@@ -597,18 +665,56 @@ export default function App() {
 
   const syncViaAppsScriptIfEnabled = (
     nextItems: NpdItem[],
-    successPrefix?: string
+    successPrefix?: string,
+    connOverride?: SheetConnection
   ) => {
-    const conn = connectionRef.current;
-    if (!conn || !conn.autoSyncOnEdit) return;
+    const conn = connOverride || connectionRef.current;
+    lastWriteAtRef.current = Date.now();
+
+    if (!conn) {
+      hasPendingSyncRef.current = false;
+      setHasPendingSync(false);
+      if (successPrefix) {
+        setNotice({ type: 'success', message: successPrefix });
+      }
+      return;
+    }
+
+    hasPendingSyncRef.current = true;
+    setHasPendingSync(true);
 
     const mode = conn.mode || 'oauth';
-    if (mode === 'public_csv') return;
-    if (mode === 'apps_script' && !conn.appsScriptUrl) return;
-    if (mode === 'oauth' && !accessTokenRef.current) return;
+    if (mode === 'public_csv') {
+      setNotice({
+        type: 'error',
+        message: `${successPrefix ? `${successPrefix} — ` : ''}บันทึกในแอปแล้ว แต่ยังไม่ได้ลง Google Sheet (โหมดลิงก์สาธารณะอ่านได้อย่างเดียว กรุณาใช้โหมด Apps Script หรือ OAuth เพื่อบันทึกอัตโนมัติ)`,
+      });
+      return;
+    }
+    if (mode === 'apps_script' && !conn.appsScriptUrl) {
+      setNotice({
+        type: 'error',
+        message: `${successPrefix ? `${successPrefix} — ` : ''}ยังไม่ได้ระบุ Apps Script Web App URL กรุณาตั้งค่าการเชื่อมต่อ Google Sheets`,
+      });
+      return;
+    }
+    if (mode === 'oauth' && !accessTokenRef.current) {
+      setNotice({
+        type: 'error',
+        message: `${successPrefix ? `${successPrefix} — ` : ''}บันทึกในแอปแล้ว แต่ยังไม่ได้บันทึกลง Google Sheet กรุณากด "Sign in with Google" เพื่อส่งข้อมูลขึ้น Sheet`,
+      });
+      return;
+    }
+    if (!conn.autoSyncOnEdit) {
+      setNotice({
+        type: 'error',
+        message: `${successPrefix ? `${successPrefix} — ` : ''}บันทึกในแอปแล้ว แต่ยังไม่ได้บันทึกลง Google Sheet (ปิดการซิงค์อัตโนมัติไว้) กรุณากดปุ่ม "อัปเดตขึ้น Sheet"`,
+      });
+      return;
+    }
 
     const reqSeq = ++syncSeqRef.current;
-    lastWriteAtRef.current = Date.now();
+    writeInFlightCountRef.current += 1;
 
     syncQueueRef.current = syncQueueRef.current
       .catch(() => undefined)
@@ -646,11 +752,15 @@ export default function App() {
           setConnection((prev) =>
             prev ? { ...prev, ...metaUpdate, lastSyncedAt: nowLabel } : prev
           );
-          if (reqSeq === syncSeqRef.current && successPrefix) {
-            setNotice({
-              type: 'success',
-              message: `${successPrefix} และซิงค์ขึ้น Google Sheet อัตโนมัติแล้ว`,
-            });
+          if (reqSeq === syncSeqRef.current) {
+            hasPendingSyncRef.current = false;
+            setHasPendingSync(false);
+            if (successPrefix) {
+              setNotice({
+                type: 'success',
+                message: `${successPrefix} และบันทึกลง Google Sheet เรียบร้อยแล้ว`,
+              });
+            }
           }
         } catch (err) {
           if (reqSeq === syncSeqRef.current) {
@@ -661,12 +771,17 @@ export default function App() {
                 type: 'error',
                 message:
                   err instanceof Error
-                    ? `บันทึกในแอปแล้ว แต่ซิงค์อัตโนมัติไม่สำเร็จ: ${err.message}`
-                    : 'บันทึกในแอปแล้ว แต่ไม่สามารถซิงค์ขึ้น Sheet อัตโนมัติได้',
+                    ? `บันทึกในแอปแล้ว แต่ซิงค์ลง Google Sheet ไม่สำเร็จ: ${err.message}`
+                    : 'บันทึกในแอปแล้ว แต่ไม่สามารถซิงค์ลง Google Sheet ได้',
               });
             }
           }
         } finally {
+          writeInFlightCountRef.current = Math.max(
+            0,
+            writeInFlightCountRef.current - 1
+          );
+          lastWriteAtRef.current = Date.now();
           if (reqSeq === syncSeqRef.current) {
             setIsSyncing(false);
           }
@@ -698,7 +813,6 @@ export default function App() {
       msg = `บันทึกรายการ "${savedItem.description}" เรียบร้อยแล้ว`;
     }
     setItems(nextItems);
-    setNotice({ type: 'success', message: msg });
     setDrawerItem(null);
     setIsCreatingNew(false);
     void syncViaAppsScriptIfEnabled(nextItems, msg);
@@ -720,7 +834,6 @@ export default function App() {
       msg = `อัปเดตรายการ "${savedItem.description}" เรียบร้อยแล้ว`;
     }
     setItems(nextItems);
-    setNotice({ type: 'success', message: msg });
     void syncViaAppsScriptIfEnabled(nextItems, msg);
   };
 
@@ -743,10 +856,6 @@ export default function App() {
         setIsCreatingNew(false);
         setConfirmConfig(null);
         const msg = `ลบรายการ "${target.description}" ออกจากตารางแล้ว`;
-        setNotice({
-          type: 'success',
-          message: msg,
-        });
         void syncViaAppsScriptIfEnabled(nextItems, msg);
       },
     });
@@ -783,6 +892,8 @@ export default function App() {
             autoSyncOnEdit: true,
             lastSyncedAt: nowLabel,
           });
+          hasPendingSyncRef.current = false;
+          setHasPendingSync(false);
           setConfirmConfig(null);
           setNotice({
             type: 'success',
@@ -861,9 +972,12 @@ export default function App() {
             sheetTitle,
             spreadsheetUrl,
             autoPullOnLoad: prev?.autoPullOnLoad ?? true,
-            autoSyncOnEdit: prev?.autoSyncOnEdit ?? true,
+            autoSyncOnEdit:
+              prev?.mode === 'oauth' ? (prev.autoSyncOnEdit ?? true) : true,
             lastSyncedAt: nowLabel,
           }));
+          hasPendingSyncRef.current = false;
+          setHasPendingSync(false);
           setConfirmConfig(null);
           setNotice({
             type: 'success',
@@ -926,9 +1040,12 @@ export default function App() {
             sheetTitle,
             spreadsheetUrl,
             autoPullOnLoad: prev?.autoPullOnLoad ?? true,
-            autoSyncOnEdit: prev?.autoSyncOnEdit ?? true,
+            autoSyncOnEdit:
+              prev?.mode === 'oauth' ? (prev.autoSyncOnEdit ?? true) : true,
             lastSyncedAt: nowLabel,
           }));
+          hasPendingSyncRef.current = false;
+          setHasPendingSync(false);
           setConfirmConfig(null);
           setNotice({
             type: 'success',
@@ -996,9 +1113,11 @@ export default function App() {
             sheetTitle: result.sheetTitle,
             spreadsheetUrl: result.spreadsheetUrl,
             autoPullOnLoad: prev?.autoPullOnLoad ?? true,
-            autoSyncOnEdit: prev?.autoSyncOnEdit ?? true,
+            autoSyncOnEdit: true,
             lastSyncedAt: nowLabel,
           }));
+          hasPendingSyncRef.current = false;
+          setHasPendingSync(false);
           setConfirmConfig(null);
           setNotice({
             type: 'success',
@@ -1059,9 +1178,11 @@ export default function App() {
             sheetTitle: synced.sheetTitle || sheetTitle,
             spreadsheetUrl: synced.spreadsheetUrl || spreadsheetUrl,
             autoPullOnLoad: prev?.autoPullOnLoad ?? true,
-            autoSyncOnEdit: prev?.autoSyncOnEdit ?? true,
+            autoSyncOnEdit: true,
             lastSyncedAt: nowLabel,
           }));
+          hasPendingSyncRef.current = false;
+          setHasPendingSync(false);
           setConfirmConfig(null);
           setNotice({
             type: 'success',
@@ -1124,6 +1245,8 @@ export default function App() {
             autoSyncOnEdit: false,
             lastSyncedAt: nowLabel,
           });
+          hasPendingSyncRef.current = false;
+          setHasPendingSync(false);
           setConfirmConfig(null);
           setNotice({
             type: 'success',
@@ -1179,15 +1302,24 @@ export default function App() {
       ],
       confirmLabel: 'เปิดการซิงค์อัตโนมัติ',
       onConfirm: () => {
-        setConnection((prev) =>
-          prev ? { ...prev, autoSyncOnEdit: true } : prev
-        );
+        const nextConn = connectionRef.current
+          ? { ...connectionRef.current, autoSyncOnEdit: true }
+          : null;
+        setConnection(nextConn);
         setConfirmConfig(null);
-        setNotice({
-          type: 'success',
-          message:
-            'เปิดการอัปเดตขึ้น Google Sheet อัตโนมัติเมื่อมีการแก้ไขแล้ว',
-        });
+        if (hasPendingSyncRef.current && nextConn) {
+          void syncViaAppsScriptIfEnabled(
+            itemsRef.current,
+            'เปิดการซิงค์อัตโนมัติ',
+            nextConn
+          );
+        } else {
+          setNotice({
+            type: 'success',
+            message:
+              'เปิดการอัปเดตขึ้น Google Sheet อัตโนมัติเมื่อมีการแก้ไขแล้ว',
+          });
+        }
       },
     });
   };
@@ -1231,10 +1363,6 @@ export default function App() {
           setItems(parsed);
           setConfirmConfig(null);
           const msg = `นำเข้าข้อมูลจากไฟล์ "${file.name}" จำนวน ${parsed.length} รายการสำเร็จ`;
-          setNotice({
-            type: 'success',
-            message: msg,
-          });
           void syncViaAppsScriptIfEnabled(parsed, msg);
         },
       });
@@ -1251,6 +1379,8 @@ export default function App() {
       tone: 'danger',
       onConfirm: () => {
         setItems(INITIAL_NPD_ITEMS);
+        hasPendingSyncRef.current = false;
+        setHasPendingSync(false);
         setMetricFilter('all');
         setConfirmConfig(null);
         setNotice({
@@ -1284,6 +1414,8 @@ export default function App() {
 
   const handleDisconnectSheet = () => {
     setConnection(null);
+    hasPendingSyncRef.current = false;
+    setHasPendingSync(false);
     setNotice({
       type: 'success',
       message: 'ยกเลิกการเชื่อมต่อไฟล์ Google Sheets เรียบร้อยแล้ว',
@@ -1831,6 +1963,68 @@ export default function App() {
         {/* Scrollable Workspace Viewport */}
         <main className="flex-1 overflow-y-auto p-4 pb-20 sm:p-6 lg:pb-6">
           <div className="mx-auto w-full max-w-[1440px] space-y-5">
+            {connection && hasPendingSync && !isSyncing && (
+              <div className="flex flex-col gap-2.5 rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-xs text-amber-950 sm:flex-row sm:items-center sm:justify-between">
+                <div>
+                  <span className="font-semibold">
+                    มีข้อมูลที่แก้ไขไว้ในแอปและยังไม่ได้บันทึกลง Google Sheets
+                  </span>
+                  <span className="ml-1.5 text-amber-800">
+                    {isPublicCsvConnected
+                      ? '(โหมดลิงก์สาธารณะอ่านได้อย่างเดียว กรุณาใช้โหมด Apps Script หรือ OAuth)'
+                      : connection.mode === 'oauth' && !accessToken
+                        ? '(กรุณาเข้าสู่ระบบ Google เพื่อส่งข้อมูลขึ้น Sheet)'
+                        : !connection.autoSyncOnEdit
+                          ? '(ปิดการซิงค์อัตโนมัติไว้)'
+                          : '(การซิงค์ครั้งล่าสุดไม่สำเร็จ — ระบบจะเก็บข้อมูลของคุณไว้ไม่ให้หาย)'}
+                  </span>
+                </div>
+                <div className="flex shrink-0 flex-wrap items-center gap-2">
+                  {isPublicCsvConnected ? (
+                    <button
+                      type="button"
+                      onClick={() => setActiveView('sheets')}
+                      className="whitespace-nowrap rounded-md bg-amber-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-800"
+                    >
+                      ตั้งค่าซิงค์ 2 ทาง
+                    </button>
+                  ) : connection.mode === 'oauth' && !accessToken ? (
+                    <button
+                      type="button"
+                      disabled={isLoggingIn}
+                      onClick={handleLogin}
+                      className="whitespace-nowrap rounded-md bg-amber-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-800 disabled:opacity-50"
+                    >
+                      {isLoggingIn
+                        ? 'กำลังเข้าสู่ระบบ...'
+                        : 'Sign in เพื่อบันทึกขึ้น Sheet'}
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const updatedConn: SheetConnection = {
+                          ...connection,
+                          autoSyncOnEdit: true,
+                        };
+                        if (!connection.autoSyncOnEdit) {
+                          setConnection(updatedConn);
+                        }
+                        void syncViaAppsScriptIfEnabled(
+                          items,
+                          'บันทึกรายการที่ค้างอยู่',
+                          updatedConn
+                        );
+                      }}
+                      className="whitespace-nowrap rounded-md bg-amber-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-800"
+                    >
+                      บันทึกลง Sheet ตอนนี้
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+
             {/* Contextual Overview Header + KPI Strip */}
             {showOverviewChrome && (
               <>
