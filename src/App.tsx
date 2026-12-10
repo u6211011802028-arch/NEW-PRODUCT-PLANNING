@@ -22,6 +22,7 @@ import {
   SheetConnection,
 } from './types/npd';
 import {
+  areNpdListsEqual,
   computeMetrics,
   exportNpdItemsToCsv,
   INITIAL_NPD_ITEMS,
@@ -153,99 +154,130 @@ export default function App() {
     return () => unsubscribe();
   }, []);
 
-  const initialConnectionRef = useRef<SheetConnection | null>(connection);
+  const connectionRef = useRef<SheetConnection | null>(connection);
+  connectionRef.current = connection;
+  const itemsRef = useRef<NpdItem[]>(items);
+  itemsRef.current = items;
+  const accessTokenRef = useRef<string | null>(accessToken);
+  accessTokenRef.current = accessToken;
+  const isEditingBusyRef = useRef<boolean>(false);
+  isEditingBusyRef.current = Boolean(drawerItem) || Boolean(confirmConfig);
+  const lastWriteAtRef = useRef<number>(0);
+  const lastPullAtRef = useRef<number>(0);
+  const pullInFlightRef = useRef<boolean>(false);
+
+  const runLivePullFromConnection = async (silent: boolean) => {
+    const conn = connectionRef.current;
+    if (!conn || conn.autoPullOnLoad === false) return;
+    if (pullInFlightRef.current) return;
+    if (silent && (isEditingBusyRef.current || Date.now() - lastWriteAtRef.current < 5000)) {
+      return;
+    }
+
+    const mode = conn.mode || 'oauth';
+    if (mode === 'oauth' && !accessTokenRef.current) return;
+    if (mode === 'apps_script' && !conn.appsScriptUrl) return;
+    if (mode === 'public_csv' && !conn.spreadsheetId) return;
+
+    pullInFlightRef.current = true;
+    lastPullAtRef.current = Date.now();
+    if (!silent) setIsSyncing(true);
+
+    try {
+      let pulledItems: NpdItem[] = [];
+      let nextMeta: Partial<SheetConnection> = {};
+
+      if (mode === 'apps_script' && conn.appsScriptUrl) {
+        const result = await readNpdFromAppsScript(
+          conn.appsScriptUrl,
+          conn.sheetTitle
+        );
+        pulledItems = result.items;
+        nextMeta = {
+          spreadsheetId: result.spreadsheetId,
+          spreadsheetTitle: result.spreadsheetTitle,
+          spreadsheetUrl: result.spreadsheetUrl,
+          sheetTitle: result.sheetTitle,
+        };
+      } else if (mode === 'public_csv') {
+        pulledItems = await readNpdFromPublicSheet(
+          conn.spreadsheetId,
+          conn.sheetTitle
+        );
+      } else if (mode === 'oauth' && accessTokenRef.current) {
+        pulledItems = await readNpdFromSheet(
+          accessTokenRef.current,
+          conn.spreadsheetId,
+          conn.sheetTitle
+        );
+      }
+
+      if (isEditingBusyRef.current || Date.now() - lastWriteAtRef.current < 4000) {
+        return;
+      }
+
+      const nowLabel = new Date().toLocaleTimeString('th-TH', {
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+
+      if (pulledItems.length > 0) {
+        const changed = !areNpdListsEqual(pulledItems, itemsRef.current);
+        if (changed) {
+          setItems(pulledItems);
+          setNotice({
+            type: 'success',
+            message: `อัปเดตข้อมูลล่าสุดจาก Google Sheet (${pulledItems.length} รายการ) แล้ว`,
+          });
+        } else if (!silent) {
+          setNotice({
+            type: 'success',
+            message: `ดึงข้อมูลล่าสุดจาก Google Sheet (${pulledItems.length} รายการ) เรียบร้อยแล้ว`,
+          });
+        }
+        setConnection((prev) =>
+          prev ? { ...prev, ...nextMeta, lastSyncedAt: nowLabel } : prev
+        );
+      }
+    } catch (err) {
+      if (!silent) {
+        setNotice({
+          type: 'error',
+          message:
+            err instanceof Error
+              ? `ดึงข้อมูลอัตโนมัติไม่สำเร็จ: ${err.message}`
+              : 'ไม่สามารถดึงข้อมูลอัตโนมัติจาก Google Sheet ได้',
+        });
+      }
+    } finally {
+      pullInFlightRef.current = false;
+      if (!silent) setIsSyncing(false);
+    }
+  };
 
   useEffect(() => {
-    const conn = initialConnectionRef.current;
-    if (!conn || conn.autoPullOnLoad === false) return;
+    // Initial pull on mount when connected
+    void runLivePullFromConnection(false);
 
-    let cancelled = false;
-    const runInitialPull = async () => {
-      if (conn.mode === 'apps_script' && conn.appsScriptUrl) {
-        setIsSyncing(true);
-        try {
-          const result = await readNpdFromAppsScript(
-            conn.appsScriptUrl,
-            conn.sheetTitle
-          );
-          if (cancelled) return;
-          if (result.items.length > 0) {
-            const nowLabel = new Date().toLocaleTimeString('th-TH', {
-              hour: '2-digit',
-              minute: '2-digit',
-            });
-            setItems(result.items);
-            setConnection((prev) =>
-              prev
-                ? {
-                    ...prev,
-                    spreadsheetId: result.spreadsheetId,
-                    spreadsheetTitle: result.spreadsheetTitle,
-                    spreadsheetUrl: result.spreadsheetUrl,
-                    sheetTitle: result.sheetTitle,
-                    lastSyncedAt: nowLabel,
-                  }
-                : prev
-            );
-            setNotice({
-              type: 'success',
-              message: `ดึงข้อมูลล่าสุดจาก "${result.spreadsheetTitle}" (${result.items.length} รายการ) อัตโนมัติแล้ว`,
-            });
-          }
-        } catch (err) {
-          if (!cancelled) {
-            setNotice({
-              type: 'error',
-              message:
-                err instanceof Error
-                  ? `ดึงข้อมูลอัตโนมัติไม่สำเร็จ: ${err.message}`
-                  : 'ไม่สามารถดึงข้อมูลอัตโนมัติจาก Google Sheet ได้',
-            });
-          }
-        } finally {
-          if (!cancelled) setIsSyncing(false);
-        }
-      } else if (conn.mode === 'public_csv' && conn.spreadsheetId) {
-        setIsSyncing(true);
-        try {
-          const pulled = await readNpdFromPublicSheet(
-            conn.spreadsheetId,
-            conn.sheetTitle
-          );
-          if (cancelled) return;
-          if (pulled.length > 0) {
-            const nowLabel = new Date().toLocaleTimeString('th-TH', {
-              hour: '2-digit',
-              minute: '2-digit',
-            });
-            setItems(pulled);
-            setConnection((prev) =>
-              prev ? { ...prev, lastSyncedAt: nowLabel } : prev
-            );
-            setNotice({
-              type: 'success',
-              message: `ดึงข้อมูลล่าสุดจาก Google Sheet (${pulled.length} รายการ) อัตโนมัติแล้ว`,
-            });
-          }
-        } catch (err) {
-          if (!cancelled) {
-            setNotice({
-              type: 'error',
-              message:
-                err instanceof Error
-                  ? `ดึงข้อมูลอัตโนมัติไม่สำเร็จ: ${err.message}`
-                  : 'ไม่สามารถดึงข้อมูลอัตโนมัติจาก Google Sheet ได้',
-            });
-          }
-        } finally {
-          if (!cancelled) setIsSyncing(false);
-        }
-      }
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState !== 'visible') return;
+      if (Date.now() - lastPullAtRef.current < 8000) return;
+      void runLivePullFromConnection(true);
     };
 
-    runInitialPull();
+    const intervalId = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void runLivePullFromConnection(true);
+      }
+    }, 25000);
+
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus);
+    window.addEventListener('focus', handleVisibilityOrFocus);
+
     return () => {
-      cancelled = true;
+      window.clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
+      window.removeEventListener('focus', handleVisibilityOrFocus);
     };
   }, []);
 
@@ -322,43 +354,52 @@ export default function App() {
     nextItems: NpdItem[],
     successPrefix?: string
   ) => {
-    if (
-      connection?.mode !== 'apps_script' ||
-      !connection.autoSyncOnEdit ||
-      !connection.appsScriptUrl
-    ) {
-      return;
-    }
+    const conn = connectionRef.current;
+    if (!conn || !conn.autoSyncOnEdit) return;
 
-    const scriptUrl = connection.appsScriptUrl;
-    const sheetTitle = connection.sheetTitle;
+    const mode = conn.mode || 'oauth';
+    if (mode === 'public_csv') return;
+    if (mode === 'apps_script' && !conn.appsScriptUrl) return;
+    if (mode === 'oauth' && !accessTokenRef.current) return;
+
     const reqSeq = ++syncSeqRef.current;
+    lastWriteAtRef.current = Date.now();
 
     syncQueueRef.current = syncQueueRef.current
       .catch(() => undefined)
       .then(async () => {
         setIsSyncing(true);
+        lastWriteAtRef.current = Date.now();
         try {
-          const synced = await writeNpdToAppsScript(
-            scriptUrl,
-            sheetTitle,
-            nextItems
-          );
+          let metaUpdate: Partial<SheetConnection> = {};
+          if (mode === 'apps_script' && conn.appsScriptUrl) {
+            const synced = await writeNpdToAppsScript(
+              conn.appsScriptUrl,
+              conn.sheetTitle,
+              nextItems
+            );
+            metaUpdate = {
+              spreadsheetId: synced.spreadsheetId,
+              spreadsheetTitle: synced.spreadsheetTitle,
+              spreadsheetUrl: synced.spreadsheetUrl,
+              sheetTitle: synced.sheetTitle,
+            };
+          } else if (mode === 'oauth' && accessTokenRef.current) {
+            await writeNpdToSheet(
+              accessTokenRef.current,
+              conn.spreadsheetId,
+              conn.sheetTitle,
+              nextItems
+            );
+          }
+
+          lastWriteAtRef.current = Date.now();
           const nowLabel = new Date().toLocaleTimeString('th-TH', {
             hour: '2-digit',
             minute: '2-digit',
           });
           setConnection((prev) =>
-            prev
-              ? {
-                  ...prev,
-                  spreadsheetId: synced.spreadsheetId,
-                  spreadsheetTitle: synced.spreadsheetTitle,
-                  spreadsheetUrl: synced.spreadsheetUrl,
-                  sheetTitle: synced.sheetTitle,
-                  lastSyncedAt: nowLabel,
-                }
-              : prev
+            prev ? { ...prev, ...metaUpdate, lastSyncedAt: nowLabel } : prev
           );
           if (reqSeq === syncSeqRef.current && successPrefix) {
             setNotice({
@@ -368,13 +409,17 @@ export default function App() {
           }
         } catch (err) {
           if (reqSeq === syncSeqRef.current) {
-            setNotice({
-              type: 'error',
-              message:
-                err instanceof Error
-                  ? `บันทึกในแอปแล้ว แต่ซิงค์อัตโนมัติไม่สำเร็จ: ${err.message}`
-                  : 'บันทึกในแอปแล้ว แต่ไม่สามารถซิงค์ขึ้น Sheet อัตโนมัติได้',
-            });
+            if (err instanceof SheetsApiError && err.isAuthError) {
+              handleAuthExpired();
+            } else {
+              setNotice({
+                type: 'error',
+                message:
+                  err instanceof Error
+                    ? `บันทึกในแอปแล้ว แต่ซิงค์อัตโนมัติไม่สำเร็จ: ${err.message}`
+                    : 'บันทึกในแอปแล้ว แต่ไม่สามารถซิงค์ขึ้น Sheet อัตโนมัติได้',
+              });
+            }
           }
         } finally {
           if (reqSeq === syncSeqRef.current) {
@@ -487,7 +532,10 @@ export default function App() {
             minute: '2-digit',
           });
           setConnection({
+            mode: 'oauth',
             ...created,
+            autoPullOnLoad: true,
+            autoSyncOnEdit: true,
             lastSyncedAt: nowLabel,
           });
           setConfirmConfig(null);
@@ -549,7 +597,7 @@ export default function App() {
           );
           if (pulledItems.length === 0) {
             throw new Error(
-              `ไม่พบแถวข้อมูลสินค้าในแท็บ "${sheetTitle}" กรุณาตรวจสอบหัวตารางในสเปรดชีต`
+              `ไม่พบแถวข้อมูลสินค้าในแท็บ "${sheetTitle}" (หากเป็นชีตว่าง สามารถกดปุ่ม "เขียนข้อมูลทับแท็บนี้ (Push)" เพื่อส่งรายการจากแอปขึ้นไปได้เลย)`
             );
           }
           const nowLabel = new Date().toLocaleTimeString('th-TH', {
@@ -557,13 +605,16 @@ export default function App() {
             minute: '2-digit',
           });
           setItems(pulledItems);
-          setConnection({
+          setConnection((prev) => ({
+            mode: 'oauth',
             spreadsheetId,
             spreadsheetTitle,
             sheetTitle,
             spreadsheetUrl,
+            autoPullOnLoad: prev?.autoPullOnLoad ?? true,
+            autoSyncOnEdit: prev?.autoSyncOnEdit ?? true,
             lastSyncedAt: nowLabel,
-          });
+          }));
           setConfirmConfig(null);
           setNotice({
             type: 'success',
@@ -619,14 +670,16 @@ export default function App() {
             hour: '2-digit',
             minute: '2-digit',
           });
-          setConnection({
+          setConnection((prev) => ({
             mode: 'oauth',
             spreadsheetId,
             spreadsheetTitle,
             sheetTitle,
             spreadsheetUrl,
+            autoPullOnLoad: prev?.autoPullOnLoad ?? true,
+            autoSyncOnEdit: prev?.autoSyncOnEdit ?? true,
             lastSyncedAt: nowLabel,
-          });
+          }));
           setConfirmConfig(null);
           setNotice({
             type: 'success',
@@ -690,13 +743,13 @@ export default function App() {
             sheetTitle: result.sheetTitle,
             spreadsheetUrl: result.spreadsheetUrl,
             autoPullOnLoad: prev?.autoPullOnLoad ?? true,
-            autoSyncOnEdit: prev?.autoSyncOnEdit ?? false,
+            autoSyncOnEdit: prev?.autoSyncOnEdit ?? true,
             lastSyncedAt: nowLabel,
           }));
           setConfirmConfig(null);
           setNotice({
             type: 'success',
-            message: `ดึงข้อมูลจาก "${result.spreadsheetTitle}" (${result.sheetTitle}) จำนวน ${result.items.length} รายการสำเร็จ`,
+            message: `เชื่อมต่อและดึงข้อมูลจาก "${result.spreadsheetTitle}" (${result.sheetTitle}) จำนวน ${result.items.length} รายการสำเร็จ (เปิดซิงค์ 2 ทางอัตโนมัติแล้ว)`,
           });
         } catch (err) {
           setConfirmConfig(null);
@@ -724,21 +777,23 @@ export default function App() {
     setConfirmConfig({
       title: 'ยืนยันการอัปเดตข้อมูลขึ้น Google Sheet',
       description:
-        'ระบบจะล้างข้อมูลเดิมในช่วง A1:P500 ของแท็บที่เลือกผ่าน Apps Script และเขียนข้อมูลแผนสินค้า 2027 ปัจจุบันลงไปแทนที่ (ไม่ต้องล็อคอิน)',
+        'ระบบจะอัปเดตแท็บที่เลือกผ่าน Apps Script ด้วยข้อมูลแผนสินค้า 2027 ปัจจุบัน และเปิดการซิงค์ 2 ทางอัตโนมัติ (ไม่ต้องล็อคอิน)',
       details: [
         `ไฟล์ปลายทาง: ${spreadsheetTitle}`,
         `แท็บปลายทาง: ${sheetTitle}`,
         `จำนวนรายการที่จะอัปเดต: ${items.length} รายการ`,
       ],
-      confirmLabel: 'อัปเดตขึ้น Sheet',
+      confirmLabel: 'อัปเดตและเปิดซิงค์อัตโนมัติ',
       onConfirm: async () => {
         setIsSyncing(true);
+        lastWriteAtRef.current = Date.now();
         try {
           const synced = await writeNpdToAppsScript(
             scriptUrl,
             sheetTitle,
             items
           );
+          lastWriteAtRef.current = Date.now();
           const nowLabel = new Date().toLocaleTimeString('th-TH', {
             hour: '2-digit',
             minute: '2-digit',
@@ -751,13 +806,13 @@ export default function App() {
             sheetTitle: synced.sheetTitle || sheetTitle,
             spreadsheetUrl: synced.spreadsheetUrl || spreadsheetUrl,
             autoPullOnLoad: prev?.autoPullOnLoad ?? true,
-            autoSyncOnEdit: prev?.autoSyncOnEdit ?? false,
+            autoSyncOnEdit: prev?.autoSyncOnEdit ?? true,
             lastSyncedAt: nowLabel,
           }));
           setConfirmConfig(null);
           setNotice({
             type: 'success',
-            message: `อัปเดตข้อมูล ${items.length} รายการขึ้น "${synced.spreadsheetTitle}" (${synced.sheetTitle}) สำเร็จ`,
+            message: `อัปเดตข้อมูล ${items.length} รายการขึ้น "${synced.spreadsheetTitle}" (${synced.sheetTitle}) และเปิดซิงค์ 2 ทางอัตโนมัติแล้ว`,
             linkUrl: synced.spreadsheetUrl || spreadsheetUrl,
             linkLabel: 'เปิดสเปรดชีต',
           });
@@ -863,7 +918,7 @@ export default function App() {
     setConfirmConfig({
       title: 'เปิดการซิงค์ขึ้น Google Sheet อัตโนมัติ',
       description:
-        'เมื่อเปิดใช้งาน ทุกครั้งที่คุณเพิ่ม แก้ไข เปลี่ยนสถานะ หรือลบรายการ ระบบจะอัปเดตข้อมูลชุดล่าสุดขึ้น Google Sheet ผ่าน Apps Script โดยอัตโนมัติทันที',
+        'เมื่อเปิดใช้งาน ทุกครั้งที่คุณเพิ่ม แก้ไข เปลี่ยนสถานะ หรือลบรายการ ระบบจะอัปเดตข้อมูลชุดล่าสุดขึ้น Google Sheet โดยอัตโนมัติทันที',
       details: [
         `ไฟล์: ${connection?.spreadsheetTitle || '-'}`,
         `แท็บ: ${connection?.sheetTitle || '-'}`,
@@ -921,10 +976,12 @@ export default function App() {
         onConfirm: () => {
           setItems(parsed);
           setConfirmConfig(null);
+          const msg = `นำเข้าข้อมูลจากไฟล์ "${file.name}" จำนวน ${parsed.length} รายการสำเร็จ`;
           setNotice({
             type: 'success',
-            message: `นำเข้าข้อมูลจากไฟล์ "${file.name}" จำนวน ${parsed.length} รายการสำเร็จ`,
+            message: msg,
           });
+          void syncViaAppsScriptIfEnabled(parsed, msg);
         },
       });
     };

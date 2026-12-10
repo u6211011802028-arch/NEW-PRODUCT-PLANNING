@@ -202,6 +202,28 @@ export const GoogleSheetsWorkspace: React.FC<GoogleSheetsWorkspaceProps> = ({
     }
   };
 
+  const handleSelectScriptTab = async (tabTitle: string) => {
+    setSelectedScriptTab(tabTitle);
+    if (!appsScriptUrlInput.trim()) return;
+    setScriptInspectError(null);
+    setScriptInspectLoading(true);
+    try {
+      const result = await inspectAppsScriptConnection(
+        appsScriptUrlInput,
+        tabTitle
+      );
+      setInspectedScript(result);
+    } catch (err) {
+      setScriptInspectError(
+        err instanceof Error
+          ? err.message
+          : 'ไม่สามารถตรวจสอบแท็บที่เลือกได้'
+      );
+    } finally {
+      setScriptInspectLoading(false);
+    }
+  };
+
   const handleSubmitPublicSheet = (e: React.FormEvent) => {
     e.preventDefault();
     setPublicError(null);
@@ -364,33 +386,33 @@ export const GoogleSheetsWorkspace: React.FC<GoogleSheetsWorkspaceProps> = ({
             </div>
           </div>
 
-          {(activeMode === 'apps_script' || activeMode === 'public_csv') && (
-            <div className="mt-4 flex flex-col gap-3 border-t border-slate-100 pt-4 sm:flex-row sm:flex-wrap sm:items-center sm:gap-6">
+          <div className="mt-4 flex flex-col gap-3 border-t border-slate-100 pt-4 sm:flex-row sm:flex-wrap sm:items-center sm:gap-6">
+            <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-slate-700">
+              <input
+                type="checkbox"
+                checked={connection.autoPullOnLoad !== false}
+                onChange={(e) => onToggleAutoPull(e.target.checked)}
+                className="h-4 w-4 rounded border-slate-300 text-blue-700 focus:ring-blue-600"
+              />
+              <span>
+                ดึงข้อมูลจาก Google Sheet อัตโนมัติ (เมื่อเปิดแอป / สลับแท็บ / ทุก 25 วินาที)
+              </span>
+            </label>
+
+            {activeMode !== 'public_csv' && (
               <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-slate-700">
                 <input
                   type="checkbox"
-                  checked={connection.autoPullOnLoad !== false}
-                  onChange={(e) => onToggleAutoPull(e.target.checked)}
+                  checked={Boolean(connection.autoSyncOnEdit)}
+                  onChange={(e) => onRequestToggleAutoSync(e.target.checked)}
                   className="h-4 w-4 rounded border-slate-300 text-blue-700 focus:ring-blue-600"
                 />
-                <span>ดึงข้อมูลจาก Google Sheet อัตโนมัติทุกครั้งที่เปิดเว็บแอป</span>
+                <span>
+                  อัปเดตขึ้น Sheet อัตโนมัติทันทีเมื่อแก้ไขหรือเปลี่ยนสถานะในแอป
+                </span>
               </label>
-
-              {activeMode === 'apps_script' && (
-                <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-slate-700">
-                  <input
-                    type="checkbox"
-                    checked={Boolean(connection.autoSyncOnEdit)}
-                    onChange={(e) => onRequestToggleAutoSync(e.target.checked)}
-                    className="h-4 w-4 rounded border-slate-300 text-blue-700 focus:ring-blue-600"
-                  />
-                  <span>
-                    บันทึก/อัปเดตขึ้น Sheet อัตโนมัติทันทีเมื่อแก้ไขหรือเปลี่ยนสถานะรายการ
-                  </span>
-                </label>
-              )}
-            </div>
-          )}
+            )}
+          </div>
         </div>
       )}
 
@@ -588,7 +610,9 @@ export const GoogleSheetsWorkspace: React.FC<GoogleSheetsWorkspaceProps> = ({
                         {inspectedScript.spreadsheetTitle}
                       </div>
                       <div className="text-[11px] text-slate-500">
-                        พบข้อมูลในแท็บเริ่มต้น {inspectedScript.items.length} รายการ · เลือกแท็บที่ต้องการซิงค์
+                        {inspectedScript.items.length > 0
+                          ? `พบข้อมูลในแท็บ "${selectedScriptTab}" จำนวน ${inspectedScript.items.length} รายการ`
+                          : `แท็บ "${selectedScriptTab}" ยังไม่มีรายการสินค้า — กดส่งข้อมูลจากแอปขึ้น Sheet เพื่อเริ่มซิงค์ 2 ทาง`}
                       </div>
                     </div>
                   </div>
@@ -596,8 +620,11 @@ export const GoogleSheetsWorkspace: React.FC<GoogleSheetsWorkspaceProps> = ({
                   <select
                     aria-label="เลือกแท็บ Google Sheet"
                     value={selectedScriptTab}
-                    onChange={(e) => setSelectedScriptTab(e.target.value)}
-                    className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-900 focus:border-blue-600 focus:outline-none"
+                    disabled={scriptInspectLoading}
+                    onChange={(e) => {
+                      void handleSelectScriptTab(e.target.value);
+                    }}
+                    className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-900 focus:border-blue-600 focus:outline-none disabled:opacity-60"
                   >
                     {inspectedScript.sheets.map((tab) => (
                       <option key={tab.sheetId} value={tab.title}>
@@ -607,38 +634,59 @@ export const GoogleSheetsWorkspace: React.FC<GoogleSheetsWorkspaceProps> = ({
                   </select>
 
                   <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
-                    <button
-                      type="button"
-                      disabled={!selectedScriptTab || isSyncing}
-                      onClick={() =>
-                        onRequestPullFromAppsScript(
-                          appsScriptUrlInput.trim(),
-                          selectedScriptTab,
-                          selectedScriptTab === inspectedScript.sheetTitle
-                            ? inspectedScript
-                            : undefined
-                        )
-                      }
-                      className="whitespace-nowrap rounded-md border border-slate-300 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
-                    >
-                      ดึงข้อมูลจากแท็บนี้มาแสดง (Pull)
-                    </button>
-                    <button
-                      type="button"
-                      disabled={!selectedScriptTab || isSyncing}
-                      onClick={() =>
-                        onRequestPushToAppsScript(
-                          appsScriptUrlInput.trim(),
-                          inspectedScript.spreadsheetId,
-                          inspectedScript.spreadsheetTitle,
-                          selectedScriptTab,
-                          inspectedScript.spreadsheetUrl
-                        )
-                      }
-                      className="whitespace-nowrap rounded-md bg-blue-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-50"
-                    >
-                      เขียนข้อมูลปัจจุบันขึ้นแท็บนี้ (Push)
-                    </button>
+                    {inspectedScript.items.length > 0 ? (
+                      <>
+                        <button
+                          type="button"
+                          disabled={!selectedScriptTab || isSyncing}
+                          onClick={() =>
+                            onRequestPushToAppsScript(
+                              appsScriptUrlInput.trim(),
+                              inspectedScript.spreadsheetId,
+                              inspectedScript.spreadsheetTitle,
+                              selectedScriptTab,
+                              inspectedScript.spreadsheetUrl
+                            )
+                          }
+                          className="whitespace-nowrap rounded-md border border-slate-300 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                        >
+                          เขียนข้อมูลจากแอป ({items.length} รายการ) ทับแท็บนี้
+                        </button>
+                        <button
+                          type="button"
+                          disabled={!selectedScriptTab || isSyncing}
+                          onClick={() =>
+                            onRequestPullFromAppsScript(
+                              appsScriptUrlInput.trim(),
+                              selectedScriptTab,
+                              selectedScriptTab === inspectedScript.sheetTitle
+                                ? inspectedScript
+                                : undefined
+                            )
+                          }
+                          className="whitespace-nowrap rounded-md bg-blue-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-50"
+                        >
+                          เชื่อมต่อและดึงข้อมูล {inspectedScript.items.length} รายการ (ซิงค์ 2 ทาง)
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={!selectedScriptTab || isSyncing}
+                        onClick={() =>
+                          onRequestPushToAppsScript(
+                            appsScriptUrlInput.trim(),
+                            inspectedScript.spreadsheetId,
+                            inspectedScript.spreadsheetTitle,
+                            selectedScriptTab,
+                            inspectedScript.spreadsheetUrl
+                          )
+                        }
+                        className="whitespace-nowrap rounded-md bg-blue-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-50"
+                      >
+                        เชื่อมต่อและส่งข้อมูลจากแอป ({items.length} รายการ) ขึ้นแท็บนี้ (ซิงค์ 2 ทาง)
+                      </button>
+                    )}
                   </div>
                 </div>
               )}

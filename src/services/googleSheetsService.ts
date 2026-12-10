@@ -109,7 +109,7 @@ export async function readNpdFromSheet(
   sheetTitle: string
 ): Promise<NpdItem[]> {
   const escapedTitle = sheetTitle.replace(/'/g, "''");
-  const range = `'${escapedTitle}'!A1:P1000`;
+  const range = `'${escapedTitle}'!A1:Z1000`;
   const data = await sheetsFetch<{ values?: string[][] }>(
     `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(
       spreadsheetId
@@ -268,7 +268,8 @@ export const APPS_SCRIPT_CODE = `function doGet(e) {
   if (!sheet) sheet = ss.getSheets()[0];
 
   var lastRow = Math.max(sheet.getLastRow(), 1);
-  var values = sheet.getRange(1, 1, lastRow, 16).getDisplayValues();
+  var lastCol = Math.max(sheet.getLastColumn(), 16);
+  var values = sheet.getRange(1, 1, lastRow, lastCol).getDisplayValues();
   var sheets = ss.getSheets().map(function (s) {
     return { sheetId: s.getSheetId(), title: s.getName() };
   });
@@ -351,15 +352,14 @@ export async function inspectAppsScriptConnection(
     );
   }
 
+  const sep = cleanUrl.includes('?') ? '&' : '?';
   const targetUrl = preferredSheet
-    ? `${cleanUrl}${cleanUrl.includes('?') ? '&' : '?'}sheet=${encodeURIComponent(
-        preferredSheet
-      )}`
-    : cleanUrl;
+    ? `${cleanUrl}${sep}sheet=${encodeURIComponent(preferredSheet)}&_t=${Date.now()}`
+    : `${cleanUrl}${sep}_t=${Date.now()}`;
 
   let res: Response;
   try {
-    res = await fetch(targetUrl, { method: 'GET' });
+    res = await fetch(targetUrl, { method: 'GET', cache: 'no-store' });
   } catch {
     throw new Error(
       'ไม่สามารถเชื่อมต่อ Web App URL ได้ กรุณาตรวจสอบว่า Deploy เป็น "Web app" และตั้ง Who has access เป็น "Anyone"'
@@ -480,14 +480,14 @@ export async function readNpdFromPublicSheet(
   const cleanId = spreadsheetId.trim();
   const baseUrl = `https://docs.google.com/spreadsheets/d/${encodeURIComponent(
     cleanId
-  )}/gviz/tq?tqx=out:csv`;
+  )}/gviz/tq?tqx=out:csv&_t=${Date.now()}`;
   const url = sheetTitle?.trim()
     ? `${baseUrl}&sheet=${encodeURIComponent(sheetTitle.trim())}`
     : baseUrl;
 
   let res: Response;
   try {
-    res = await fetch(url, { method: 'GET' });
+    res = await fetch(url, { method: 'GET', cache: 'no-store' });
   } catch {
     throw new Error(
       'ไม่สามารถดึงข้อมูลจากลิงก์นี้ได้ กรุณาตรวจสอบว่าเปิดแชร์ไฟล์เป็น "ทุกคนที่มีลิงก์สามารถดูได้" (Anyone with the link) หรือใช้โหมด Apps Script แทน'

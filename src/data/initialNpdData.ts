@@ -449,61 +449,201 @@ export function parseCsvRows(csvText: string): string[][] {
   return rows;
 }
 
+interface ColumnMap {
+  seq: number;
+  itemCode: number;
+  description: number;
+  brand: number;
+  category: number;
+  type: number;
+  concept: number;
+  status: number;
+  source: number;
+  designer: number;
+  purchaser: number;
+  marketing: number;
+  vendor: number;
+  processCompleted: number;
+  targetLaunch: number;
+  remarks: number;
+}
+
+const DEFAULT_COLUMN_MAP: ColumnMap = {
+  seq: 0,
+  itemCode: 1,
+  description: 2,
+  brand: 3,
+  category: 4,
+  type: 5,
+  concept: 6,
+  status: 7,
+  source: 8,
+  designer: 9,
+  purchaser: 10,
+  marketing: 11,
+  vendor: 12,
+  processCompleted: 13,
+  targetLaunch: 14,
+  remarks: 15,
+};
+
+function detectColumnMap(headerRow: string[]): ColumnMap {
+  const map: ColumnMap = { ...DEFAULT_COLUMN_MAP };
+  const findCol = (keywords: string[]): number =>
+    headerRow.findIndex((cell) => {
+      const text = (cell || '').trim().toLowerCase();
+      if (!text) return false;
+      return keywords.some((kw) => text.includes(kw));
+    });
+
+  const seq = findCol(['ลำดับ', 'no.', 'seq', 'index']);
+  const itemCode = findCol(['รหัสสินค้า', 'item code', 'sku', 'รหัส', '(item)']);
+  const description = findCol([
+    'รายละเอียดสินค้า',
+    'ชื่อสินค้า',
+    'รายละเอียด',
+    'description',
+    'product name',
+    'item name',
+  ]);
+  const brand = findCol(['แบรนด์', 'ยี่ห้อ', 'brand']);
+  const category = findCol(['หมวดหมู่', 'หมวด', 'category']);
+  const type = findCol(['ประเภท', 'type']);
+  const concept = findCol(['คอนเซปต์', 'รูปแบบ', 'concept', 'specification', 'spec']);
+  const status = findCol(['สถานะ', 'status']);
+  const source = findCol(['แหล่งที่มา', 'ยกยอด', 'source', 'carry-over', 'carry']);
+  const designer = findCol(['ดีไซเนอร์', 'ออกแบบ', 'designer']);
+  const purchaser = findCol(['จัดซื้อ', 'purchaser', 'buyer']);
+  const marketing = findCol(['การตลาด', 'marketing', 'mkt']);
+  const vendor = findCol(['ผู้ผลิต', 'โรงงาน', 'vendor', 'supplier']);
+  const processCompleted = findCol(['กำหนดเสร็จ', 'process completed', 'design due']);
+  const targetLaunch = findCol(['เดือนเปิดตัว', 'target launch', 'launch', 'วันขาย']);
+  const remarks = findCol(['หมายเหตุ', 'remark', 'note']);
+
+  if (seq !== -1) map.seq = seq;
+  if (itemCode !== -1) map.itemCode = itemCode;
+  if (description !== -1) map.description = description;
+  if (brand !== -1) map.brand = brand;
+  if (category !== -1) map.category = category;
+  if (type !== -1) map.type = type;
+  if (concept !== -1) map.concept = concept;
+  if (status !== -1) map.status = status;
+  if (source !== -1) map.source = source;
+  if (designer !== -1) map.designer = designer;
+  if (purchaser !== -1) map.purchaser = purchaser;
+  if (marketing !== -1) map.marketing = marketing;
+  if (vendor !== -1) map.vendor = vendor;
+  if (processCompleted !== -1) map.processCompleted = processCompleted;
+  if (targetLaunch !== -1) map.targetLaunch = targetLaunch;
+  if (remarks !== -1) map.remarks = remarks;
+
+  return map;
+}
+
 export function parseRowsToNpdItems(rows: string[][]): NpdItem[] {
   if (!rows || rows.length === 0) return [];
 
   // Locate header row (handles both row 1 headers and the 7-row sheet template, Thai or English)
-  let headerIdx = rows.findIndex(
+  const detectedHeaderIdx = rows.findIndex(
     (r) =>
       r.some((cell) => (cell || '').includes('รายละเอียดสินค้า')) ||
+      r.some((cell) => (cell || '').includes('ชื่อสินค้า')) ||
       r.some((cell) => (cell || '').includes('รหัสสินค้า')) ||
-      r.some((cell) => (cell || '').toLowerCase().includes('description'))
+      r.some((cell) => {
+        const lower = (cell || '').toLowerCase();
+        return (
+          lower.includes('description') ||
+          lower.includes('product name') ||
+          lower.includes('item code')
+        );
+      })
   );
-  if (headerIdx === -1) headerIdx = 0;
 
-  const dataRows = rows.slice(headerIdx + 1);
+  const hasHeader = detectedHeaderIdx !== -1;
+  const colMap = hasHeader
+    ? detectColumnMap(rows[detectedHeaderIdx])
+    : DEFAULT_COLUMN_MAP;
+  const dataRows = hasHeader ? rows.slice(detectedHeaderIdx + 1) : rows;
   const parsed: NpdItem[] = [];
 
   for (let i = 0; i < dataRows.length; i++) {
     const row = dataRows[i];
     if (!row || row.length === 0) continue;
 
-    const firstCell = (row[0] || '').trim();
-    const descCell = (row[2] || '').trim();
+    const getCell = (idx: number) => (idx >= 0 && idx < row.length ? (row[idx] || '').trim() : '');
+
+    const firstCell = getCell(colMap.seq);
+    const codeCell = getCell(colMap.itemCode);
+    const rawDesc = getCell(colMap.description);
+    const brandCell = getCell(colMap.brand);
+    const conceptCell = getCell(colMap.concept);
 
     // Skip summary/total footer rows and empty rows
-    if (!firstCell && !descCell) continue;
+    const rowJoined = row.map((c) => (c || '').trim()).join('');
+    if (!rowJoined) continue;
     if (
       firstCell.includes('รวมทั้งสิ้น') ||
-      (descCell.includes('รายการ') && !firstCell.match(/^\d+$/))
+      (rawDesc.includes('รายการ') && !firstCell.match(/^\d+$/) && !codeCell && !brandCell)
     ) {
       continue;
     }
-    if (!descCell && !(row[1] || '').trim()) continue;
+
+    // Fallback description if user sheet uses itemCode or concept without description column
+    const descCell = rawDesc || codeCell || conceptCell;
+    if (!descCell && !brandCell) continue;
 
     const seqNum = Number.parseInt(firstCell, 10);
     parsed.push({
       id: `npd-${Date.now()}-${i}-${Math.random().toString(36).slice(2, 6)}`,
       seq: Number.isNaN(seqNum) ? parsed.length + 1 : seqNum,
-      itemCode: (row[1] || '').trim(),
+      itemCode: codeCell,
       description: descCell,
-      brand: (row[3] || '').trim(),
-      category: (row[4] || '').trim(),
-      type: (row[5] || '').trim(),
-      concept: (row[6] || '').trim(),
-      status: normalizeStatus(row[7] || ''),
-      source: (row[8] || '').trim(),
-      designer: (row[9] || '').trim(),
-      purchaser: (row[10] || '').trim(),
-      marketing: (row[11] || '').trim(),
-      vendor: (row[12] || '').trim(),
-      processCompleted: normalizeDateInput(row[13] || ''),
-      targetLaunch: normalizeTargetMonth(row[14] || ''),
-      remarks: (row[15] || '').trim(),
+      brand: brandCell,
+      category: getCell(colMap.category),
+      type: getCell(colMap.type),
+      concept: conceptCell,
+      status: normalizeStatus(getCell(colMap.status)),
+      source: getCell(colMap.source),
+      designer: getCell(colMap.designer),
+      purchaser: getCell(colMap.purchaser),
+      marketing: getCell(colMap.marketing),
+      vendor: getCell(colMap.vendor),
+      processCompleted: normalizeDateInput(getCell(colMap.processCompleted)),
+      targetLaunch: normalizeTargetMonth(getCell(colMap.targetLaunch)),
+      remarks: getCell(colMap.remarks),
     });
   }
 
   return parsed.map((item, idx) => ({ ...item, seq: idx + 1 }));
+}
+
+export function areNpdListsEqual(a: NpdItem[], b: NpdItem[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i];
+    const y = b[i];
+    if (
+      x.seq !== y.seq ||
+      x.itemCode !== y.itemCode ||
+      x.description !== y.description ||
+      x.brand !== y.brand ||
+      x.category !== y.category ||
+      x.type !== y.type ||
+      x.concept !== y.concept ||
+      x.status !== y.status ||
+      x.source !== y.source ||
+      x.designer !== y.designer ||
+      x.purchaser !== y.purchaser ||
+      x.marketing !== y.marketing ||
+      x.vendor !== y.vendor ||
+      x.processCompleted !== y.processCompleted ||
+      x.targetLaunch !== y.targetLaunch ||
+      x.remarks !== y.remarks
+    ) {
+      return false;
+    }
+  }
+  return true;
 }
 
 export function parseCsvToNpdItems(csvText: string): NpdItem[] {
