@@ -178,7 +178,7 @@ export async function createNpdSpreadsheet(
                 startRowIndex: 0,
                 endRowIndex: 1,
                 startColumnIndex: 0,
-                endColumnIndex: 16,
+                endColumnIndex: 20,
               },
               cell: {
                 userEnteredFormat: {
@@ -195,7 +195,7 @@ export async function createNpdSpreadsheet(
                 startRowIndex: 6,
                 endRowIndex: 7,
                 startColumnIndex: 0,
-                endColumnIndex: 16,
+                endColumnIndex: 20,
               },
               cell: {
                 userEnteredFormat: {
@@ -231,7 +231,7 @@ export async function writeNpdToSheet(
   items: NpdItem[]
 ): Promise<void> {
   const escapedTitle = sheetTitle.replace(/'/g, "''");
-  const clearRange = `'${escapedTitle}'!A1:P1000`;
+  const clearRange = `'${escapedTitle}'!A1:T1000`;
 
   // Clear existing range first so removed items don't leave trailing rows
   await sheetsFetch(
@@ -243,7 +243,7 @@ export async function writeNpdToSheet(
   );
 
   const values = buildStructuredSheetRows(items);
-  const updateRange = `'${escapedTitle}'!A1:P${values.length}`;
+  const updateRange = `'${escapedTitle}'!A1:T${values.length}`;
 
   await sheetsFetch(
     `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(
@@ -268,7 +268,7 @@ export const APPS_SCRIPT_CODE = `function doGet(e) {
   if (!sheet) sheet = ss.getSheets()[0];
 
   var lastRow = Math.max(sheet.getLastRow(), 1);
-  var lastCol = Math.max(sheet.getLastColumn(), 16);
+  var lastCol = Math.max(sheet.getLastColumn(), 20);
   var values = sheet.getRange(1, 1, lastRow, lastCol).getDisplayValues();
   var sheets = ss.getSheets().map(function (s) {
     return { sheetId: s.getSheetId(), title: s.getName() };
@@ -293,16 +293,20 @@ function doPost(e) {
   if (!sheet) sheet = ss.getSheets()[0];
 
   var rows = Array.isArray(payload.values) ? payload.values : [];
+  var maxRowCols = rows.reduce(function (m, r) {
+    return Array.isArray(r) ? Math.max(m, r.length) : m;
+  }, 20);
+  var colCount = Math.max(sheet.getLastColumn(), maxRowCols, 20);
   var clearRows = Math.max(sheet.getLastRow(), rows.length, 500);
-  sheet.getRange(1, 1, clearRows, 16).clearContent();
+  sheet.getRange(1, 1, clearRows, colCount).clearContent();
 
   if (rows.length > 0) {
     var normalized = rows.map(function (r) {
-      var arr = Array.isArray(r) ? r.slice(0, 16) : [];
-      while (arr.length < 16) arr.push('');
+      var arr = Array.isArray(r) ? r.slice(0, colCount) : [];
+      while (arr.length < colCount) arr.push('');
       return arr;
     });
-    sheet.getRange(1, 1, normalized.length, 16).setValues(normalized);
+    sheet.getRange(1, 1, normalized.length, colCount).setValues(normalized);
   }
 
   SpreadsheetApp.flush();

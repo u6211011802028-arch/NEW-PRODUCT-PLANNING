@@ -1,7 +1,12 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Check, Copy, Plus, Trash2, X } from 'lucide-react';
-import { NpdItem, NpdStatus, PersonRole } from '../types/npd';
+import { Check, Copy, History, Plus, Trash2, X } from 'lucide-react';
+import { NpdItem, NpdStatus, PersonRole, StatusUpdateEntry } from '../types/npd';
 import { NPD_STATUS_OPTIONS } from '../data/initialNpdData';
+import {
+  getCurrentDateTimeString,
+  getTodayDateString,
+} from '../utils/npdHelpers';
+import { ProductImageField } from './ProductImageField';
 
 interface NpdItemDrawerProps {
   item: NpdItem | null;
@@ -39,6 +44,10 @@ const EMPTY_DRAFT = (nextSeq: number): NpdItem => ({
   processCompleted: '',
   targetLaunch: '',
   remarks: '',
+  imageUrl: '',
+  createdAt: getTodayDateString(),
+  updatedAt: getCurrentDateTimeString(),
+  statusHistory: [],
 });
 
 export const NpdItemDrawer: React.FC<NpdItemDrawerProps> = ({
@@ -73,6 +82,7 @@ export const NpdItemDrawer: React.FC<NpdItemDrawerProps> = ({
     'designer' | 'purchaser' | 'marketing' | null
   >(null);
   const [newPersonInput, setNewPersonInput] = useState('');
+  const [statusUpdateNote, setStatusUpdateNote] = useState('');
 
   const itemId = item?.id ?? null;
 
@@ -87,14 +97,18 @@ export const NpdItemDrawer: React.FC<NpdItemDrawerProps> = ({
     setNewCategoryInput('');
     setAddingPersonField(null);
     setNewPersonInput('');
+    setStatusUpdateNote('');
     // Only reset draft when opening a different item or toggling new/edit mode
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [itemId, isNew]);
 
   const isDirty = useMemo(() => {
     if (!draft || !originalSnapshot) return false;
-    return JSON.stringify(draft) !== JSON.stringify(originalSnapshot);
-  }, [draft, originalSnapshot]);
+    return (
+      statusUpdateNote.trim() !== '' ||
+      JSON.stringify(draft) !== JSON.stringify(originalSnapshot)
+    );
+  }, [draft, originalSnapshot, statusUpdateNote]);
 
   const requestClose = () => {
     if (isDirty) {
@@ -205,6 +219,35 @@ export const NpdItemDrawer: React.FC<NpdItemDrawerProps> = ({
     if (finalPurchaser) onAddPerson?.('purchaser', finalPurchaser);
     if (finalMarketing) onAddPerson?.('marketing', finalMarketing);
 
+    const nowTs = getCurrentDateTimeString();
+    const existingHistory = draft.statusHistory || [];
+    const statusChanged =
+      !isNew &&
+      originalSnapshot &&
+      draft.status !== originalSnapshot.status;
+    const noteText = statusUpdateNote.trim();
+
+    let nextHistory: StatusUpdateEntry[] = existingHistory;
+    if (isNew) {
+      const entry: StatusUpdateEntry = {
+        id: `sh-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        updatedAt: nowTs,
+        status: draft.status,
+        note: noteText || 'บันทึกรายการสินค้าครั้งแรก',
+        updatedBy: finalPurchaser || finalDesigner || finalMarketing || undefined,
+      };
+      nextHistory = [entry, ...existingHistory];
+    } else if (statusChanged || noteText) {
+      const entry: StatusUpdateEntry = {
+        id: `sh-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        updatedAt: nowTs,
+        status: draft.status,
+        note: noteText || `อัปเดตสถานะเป็น ${draft.status}`,
+        updatedBy: finalPurchaser || finalDesigner || finalMarketing || undefined,
+      };
+      nextHistory = [entry, ...existingHistory];
+    }
+
     onSave({
       ...draft,
       itemCode: draft.itemCode.trim(),
@@ -221,6 +264,11 @@ export const NpdItemDrawer: React.FC<NpdItemDrawerProps> = ({
       processCompleted: draft.processCompleted.trim(),
       targetLaunch: draft.targetLaunch.trim(),
       remarks: draft.remarks.trim(),
+      imageUrl: (draft.imageUrl || '').trim(),
+      createdAt:
+        (draft.createdAt || '').trim() || (isNew ? getTodayDateString() : ''),
+      updatedAt: nowTs,
+      statusHistory: nextHistory,
     });
   };
 
@@ -330,6 +378,12 @@ export const NpdItemDrawer: React.FC<NpdItemDrawerProps> = ({
                 />
               </div>
             </div>
+
+            <ProductImageField
+              value={draft.imageUrl}
+              onChange={(nextUrl) => updateField('imageUrl', nextUrl)}
+              productLabel={draft.description || 'รูปสินค้า'}
+            />
 
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
               <div>
@@ -552,6 +606,89 @@ export const NpdItemDrawer: React.FC<NpdItemDrawerProps> = ({
               </div>
             </div>
 
+            <div className="space-y-2.5 rounded-lg border border-slate-200 bg-slate-50/70 p-3.5">
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-xs font-semibold text-slate-800">
+                  บันทึกอัปเดตสถานะความคืบหน้า
+                </label>
+                <span className="font-mono text-[11px] text-slate-500 tabular-nums">
+                  ประวัติ {(draft.statusHistory || []).length} ครั้ง
+                </span>
+              </div>
+              <input
+                type="text"
+                value={statusUpdateNote}
+                onChange={(e) => setStatusUpdateNote(e.target.value)}
+                placeholder="พิมพ์สิ่งที่อัปเดตล่าสุด (เช่น ส่งแบบให้ผู้ผลิต, รอตัวอย่างสินค้า)..."
+                className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none"
+              />
+              {(draft.statusHistory || []).length > 0 && (
+                <ul className="max-h-36 divide-y divide-slate-200 overflow-y-auto rounded-md border border-slate-200 bg-white">
+                  {(draft.statusHistory || []).map((entry) => (
+                    <li
+                      key={entry.id}
+                      className="flex items-start justify-between gap-2 px-3 py-2 text-[11px]"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-semibold text-slate-800">
+                            {entry.status}
+                          </span>
+                          {entry.updatedAt && (
+                            <>
+                              <span aria-hidden="true" className="text-slate-300">
+                                ·
+                              </span>
+                              <span className="font-mono text-slate-500 tabular-nums">
+                                {entry.updatedAt}
+                              </span>
+                            </>
+                          )}
+                          {entry.updatedBy && (
+                            <>
+                              <span aria-hidden="true" className="text-slate-300">
+                                ·
+                              </span>
+                              <span className="text-slate-500">
+                                {entry.updatedBy}
+                              </span>
+                            </>
+                          )}
+                        </div>
+                        {entry.note && (
+                          <p className="mt-0.5 text-slate-600">{entry.note}</p>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateField(
+                            'statusHistory',
+                            (draft.statusHistory || []).filter(
+                              (h) => h.id !== entry.id
+                            )
+                          )
+                        }
+                        className="shrink-0 rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                        title="ลบประวัตินี้"
+                        aria-label="ลบประวัตินี้"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {(draft.statusHistory || []).length === 0 && (
+                <div className="flex items-center gap-1.5 text-[11px] text-slate-400">
+                  <History className="h-3.5 w-3.5 shrink-0" />
+                  <span>
+                    เมื่อเปลี่ยนสถานะหรือพิมพ์ข้อความด้านบนและบันทึก ระบบจะเก็บประวัติพร้อมเวลาให้อัตโนมัติ
+                  </span>
+                </div>
+              )}
+            </div>
+
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               {(
                 [
@@ -647,10 +784,34 @@ export const NpdItemDrawer: React.FC<NpdItemDrawerProps> = ({
               </div>
             </div>
 
-            <div className="grid grid-cols-1 gap-4 border-t border-slate-200 pt-4 sm:grid-cols-2">
+            <div className="grid grid-cols-1 gap-4 border-t border-slate-200 pt-4 sm:grid-cols-3">
+              <div>
+                <div className="mb-1.5 flex items-center justify-between gap-1">
+                  <label className="block text-xs font-medium text-slate-700">
+                    วันที่บันทึกครั้งแรก
+                  </label>
+                  {!draft.createdAt && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateField('createdAt', getTodayDateString())
+                      }
+                      className="text-[11px] font-medium text-blue-700 hover:underline"
+                    >
+                      ใช้วันนี้
+                    </button>
+                  )}
+                </div>
+                <input
+                  type="date"
+                  value={draft.createdAt || ''}
+                  onChange={(e) => updateField('createdAt', e.target.value)}
+                  className="w-full rounded-md border border-slate-300 px-3 py-2 font-mono text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+                />
+              </div>
               <div>
                 <label className="mb-1.5 block text-xs font-medium text-slate-700">
-                  กำหนดเสร็จออกแบบ (Process Completed)
+                  กำหนดเสร็จออกแบบ
                 </label>
                 <input
                   type="date"
@@ -658,21 +819,27 @@ export const NpdItemDrawer: React.FC<NpdItemDrawerProps> = ({
                   onChange={(e) =>
                     updateField('processCompleted', e.target.value)
                   }
-                  className="w-full rounded-md border border-slate-300 px-3 py-2 font-mono text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                  className="w-full rounded-md border border-slate-300 px-3 py-2 font-mono text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
                 />
               </div>
               <div>
                 <label className="mb-1.5 block text-xs font-medium text-slate-700">
-                  เดือนเปิดตัว (Target Launch)
+                  เดือนเปิดตัว (Launch)
                 </label>
                 <input
                   type="month"
                   value={draft.targetLaunch}
                   onChange={(e) => updateField('targetLaunch', e.target.value)}
-                  className="w-full rounded-md border border-slate-300 px-3 py-2 font-mono text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                  className="w-full rounded-md border border-slate-300 px-3 py-2 font-mono text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
                 />
               </div>
             </div>
+
+            {draft.updatedAt && (
+              <div className="font-mono text-[11px] text-slate-500 tabular-nums">
+                อัปเดตข้อมูลล่าสุด: {draft.updatedAt}
+              </div>
+            )}
 
             <div>
               <label className="mb-1.5 block text-xs font-medium text-slate-700">

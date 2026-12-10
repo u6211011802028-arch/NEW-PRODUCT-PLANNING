@@ -4,6 +4,14 @@ export type NpdStatus =
   | 'In Progress (กำลังดำเนินการ)'
   | 'Completed (เสร็จสิ้น)';
 
+export interface StatusUpdateEntry {
+  id: string;
+  updatedAt: string;
+  status: NpdStatus;
+  note: string;
+  updatedBy?: string;
+}
+
 export interface NpdItem {
   id: string;
   seq: number;
@@ -22,6 +30,10 @@ export interface NpdItem {
   processCompleted: string;
   targetLaunch: string;
   remarks: string;
+  imageUrl?: string;
+  createdAt?: string;
+  updatedAt?: string;
+  statusHistory?: StatusUpdateEntry[];
 }
 
 export interface NpdMetrics {

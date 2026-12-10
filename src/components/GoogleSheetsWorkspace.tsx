@@ -832,7 +832,7 @@ export const GoogleSheetsWorkspace: React.FC<GoogleSheetsWorkspaceProps> = ({
                     สร้าง Google Sheet ใหม่จากตารางปัจจุบัน
                   </div>
                   <p className="mt-1.5 text-xs leading-relaxed text-slate-500">
-                    สร้างสเปรดชีตใหม่ใน Google Sheets ของคุณ พร้อมหัวตาราง 16 คอลัมน์
+                    สร้างสเปรดชีตใหม่ใน Google Sheets ของคุณ พร้อมหัวตาราง 20 คอลัมน์
                     และรายการทั้งหมด {items.length} รายการ
                   </p>
 

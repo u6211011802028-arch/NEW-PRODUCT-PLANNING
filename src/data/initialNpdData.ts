@@ -1,4 +1,9 @@
-import { NpdItem, NpdMetrics, NpdStatus } from '../types/npd';
+import {
+  NpdItem,
+  NpdMetrics,
+  NpdStatus,
+  StatusUpdateEntry,
+} from '../types/npd';
 
 export const NPD_STATUS_OPTIONS: NpdStatus[] = [
   'Not started (ยังไม่เริ่ม)',
@@ -24,6 +29,10 @@ export const NPD_COLUMNS = [
   'กำหนดเสร็จออกแบบ (Process Completed)',
   'เดือนเปิดตัว (Target Launch)',
   'หมายเหตุ (Remarks)',
+  'รูปสินค้า (Product Image)',
+  'วันที่บันทึกครั้งแรก (Created Date)',
+  'อัปเดตสถานะล่าสุด (Last Updated)',
+  'ประวัติอัปเดตสถานะ (Status History)',
 ] as const;
 
 export const INITIAL_NPD_ITEMS: NpdItem[] = [
@@ -405,6 +414,105 @@ function normalizeDateInput(raw: string): string {
   return val;
 }
 
+function normalizeDateTimeInput(raw: string): string {
+  const val = (raw || '').trim();
+  if (!val) return '';
+  const dtMatch = val.match(
+    /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:[T\s]+(\d{1,2}):(\d{1,2}))?/
+  );
+  if (dtMatch) {
+    const datePart = `${dtMatch[1]}-${dtMatch[2].padStart(2, '0')}-${dtMatch[3].padStart(2, '0')}`;
+    if (dtMatch[4] !== undefined && dtMatch[5] !== undefined) {
+      return `${datePart} ${dtMatch[4].padStart(2, '0')}:${dtMatch[5].padStart(2, '0')}`;
+    }
+    return datePart;
+  }
+  const dmyMatch = val.match(
+    /^(\d{1,2})[-/](\d{1,2})[-/](\d{4})(?:[T\s]+(\d{1,2}):(\d{1,2}))?/
+  );
+  if (dmyMatch) {
+    const datePart = `${dmyMatch[3]}-${dmyMatch[2].padStart(2, '0')}-${dmyMatch[1].padStart(2, '0')}`;
+    if (dmyMatch[4] !== undefined && dmyMatch[5] !== undefined) {
+      return `${datePart} ${dmyMatch[4].padStart(2, '0')}:${dmyMatch[5].padStart(2, '0')}`;
+    }
+    return datePart;
+  }
+  return val;
+}
+
+export function serializeStatusHistory(entries?: StatusUpdateEntry[]): string {
+  if (!entries || entries.length === 0) return '';
+  return entries
+    .map((entry) => {
+      const ts = (entry.updatedAt || '').trim() || '-';
+      const noteClean = (entry.note || '')
+        .replace(/[\r\n]+/g, ' ')
+        .trim();
+      const byClean = (entry.updatedBy || '')
+        .replace(/[\r\n]+/g, ' ')
+        .replace(/[\[\]]/g, '')
+        .trim();
+      const base = `[${ts}] ${entry.status}${noteClean ? ` — ${noteClean}` : ''}`;
+      return byClean ? `${base} [โดย: ${byClean}]` : base;
+    })
+    .join('\n');
+}
+
+export function parseStatusHistory(
+  raw: string,
+  fallbackStatus: NpdStatus
+): StatusUpdateEntry[] {
+  const trimmed = (raw || '').trim();
+  if (!trimmed) return [];
+
+  const lines = trimmed
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+
+  return lines.map((line, idx) => {
+    let rest = line;
+    let updatedAt = '';
+    const tsMatch = rest.match(/^\[([^\]]+)\]\s*(.+)$/);
+    if (tsMatch) {
+      updatedAt = tsMatch[1].trim() === '-' ? '' : tsMatch[1].trim();
+      rest = tsMatch[2].trim();
+    }
+
+    let updatedBy = '';
+    const byMatch = rest.match(/\s*\[โดย:\s*([^\]]+)\]\s*$/);
+    if (byMatch) {
+      updatedBy = byMatch[1].trim();
+      rest = rest.slice(0, byMatch.index).trim();
+    }
+
+    const sepIdx = rest.indexOf(' — ');
+    let status: NpdStatus = fallbackStatus;
+    let note = '';
+    if (sepIdx !== -1) {
+      const rawStatus = rest.slice(0, sepIdx).trim();
+      status = normalizeStatus(rawStatus);
+      note = rest.slice(sepIdx + 3).trim();
+    } else if (
+      /not started|pending|in progress|completed|ยังไม่เริ่ม|รอดำเนินการ|กำลังดำเนินการ|เสร็จสิ้น/i.test(
+        rest
+      )
+    ) {
+      status = normalizeStatus(rest);
+    } else {
+      note = rest;
+    }
+
+    return {
+      id: `sh-${idx}-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+      updatedAt,
+      status,
+      note,
+      updatedBy: updatedBy || undefined,
+    };
+  });
+}
+
 export function parseCsvRows(csvText: string): string[][] {
   const cleanText = csvText.replace(/^\uFEFF/, '');
   const rows: string[][] = [];
@@ -466,6 +574,10 @@ interface ColumnMap {
   processCompleted: number;
   targetLaunch: number;
   remarks: number;
+  imageUrl: number;
+  createdAt: number;
+  updatedAt: number;
+  statusHistory: number;
 }
 
 const DEFAULT_COLUMN_MAP: ColumnMap = {
@@ -485,10 +597,20 @@ const DEFAULT_COLUMN_MAP: ColumnMap = {
   processCompleted: 13,
   targetLaunch: 14,
   remarks: 15,
+  imageUrl: 16,
+  createdAt: 17,
+  updatedAt: 18,
+  statusHistory: 19,
 };
 
 function detectColumnMap(headerRow: string[]): ColumnMap {
-  const map: ColumnMap = { ...DEFAULT_COLUMN_MAP };
+  const map: ColumnMap = {
+    ...DEFAULT_COLUMN_MAP,
+    imageUrl: -1,
+    createdAt: -1,
+    updatedAt: -1,
+    statusHistory: -1,
+  };
   const findCol = (keywords: string[]): number =>
     headerRow.findIndex((cell) => {
       const text = (cell || '').trim().toLowerCase();
@@ -510,7 +632,7 @@ function detectColumnMap(headerRow: string[]): ColumnMap {
   const category = findCol(['หมวดหมู่', 'หมวด', 'category']);
   const type = findCol(['ประเภท', 'type']);
   const concept = findCol(['คอนเซปต์', 'รูปแบบ', 'concept', 'specification', 'spec']);
-  const status = findCol(['สถานะ', 'status']);
+  const status = findCol(['สถานะ (status)', 'สถานะ', 'status']);
   const source = findCol(['แหล่งที่มา', 'ยกยอด', 'source', 'carry-over', 'carry']);
   const designer = findCol(['ดีไซเนอร์', 'ออกแบบ', 'designer']);
   const purchaser = findCol(['จัดซื้อ', 'purchaser', 'buyer']);
@@ -519,6 +641,24 @@ function detectColumnMap(headerRow: string[]): ColumnMap {
   const processCompleted = findCol(['กำหนดเสร็จ', 'process completed', 'design due']);
   const targetLaunch = findCol(['เดือนเปิดตัว', 'target launch', 'launch', 'วันขาย']);
   const remarks = findCol(['หมายเหตุ', 'remark', 'note']);
+  const imageUrl = findCol(['รูปสินค้า', 'product image', 'image']);
+  const createdAt = findCol([
+    'วันที่บันทึกครั้งแรก',
+    'วันที่บันทึก',
+    'created date',
+    'created at',
+  ]);
+  const updatedAt = findCol([
+    'อัปเดตสถานะล่าสุด',
+    'อัปเดตล่าสุด',
+    'last updated',
+    'updated at',
+  ]);
+  const statusHistory = findCol([
+    'ประวัติอัปเดตสถานะ',
+    'status history',
+    'status updates',
+  ]);
 
   if (seq !== -1) map.seq = seq;
   if (itemCode !== -1) map.itemCode = itemCode;
@@ -536,6 +676,10 @@ function detectColumnMap(headerRow: string[]): ColumnMap {
   if (processCompleted !== -1) map.processCompleted = processCompleted;
   if (targetLaunch !== -1) map.targetLaunch = targetLaunch;
   if (remarks !== -1) map.remarks = remarks;
+  if (imageUrl !== -1) map.imageUrl = imageUrl;
+  if (createdAt !== -1) map.createdAt = createdAt;
+  if (updatedAt !== -1) map.updatedAt = updatedAt;
+  if (statusHistory !== -1) map.statusHistory = statusHistory;
 
   return map;
 }
@@ -592,6 +736,7 @@ export function parseRowsToNpdItems(rows: string[][]): NpdItem[] {
     const descCell = rawDesc || codeCell || conceptCell;
     if (!descCell && !brandCell) continue;
 
+    const status = normalizeStatus(getCell(colMap.status));
     const seqNum = Number.parseInt(firstCell, 10);
     parsed.push({
       id: `npd-${Date.now()}-${i}-${Math.random().toString(36).slice(2, 6)}`,
@@ -602,7 +747,7 @@ export function parseRowsToNpdItems(rows: string[][]): NpdItem[] {
       category: getCell(colMap.category),
       type: getCell(colMap.type),
       concept: conceptCell,
-      status: normalizeStatus(getCell(colMap.status)),
+      status,
       source: getCell(colMap.source),
       designer: getCell(colMap.designer),
       purchaser: getCell(colMap.purchaser),
@@ -611,6 +756,10 @@ export function parseRowsToNpdItems(rows: string[][]): NpdItem[] {
       processCompleted: normalizeDateInput(getCell(colMap.processCompleted)),
       targetLaunch: normalizeTargetMonth(getCell(colMap.targetLaunch)),
       remarks: getCell(colMap.remarks),
+      imageUrl: getCell(colMap.imageUrl),
+      createdAt: normalizeDateInput(getCell(colMap.createdAt)),
+      updatedAt: normalizeDateTimeInput(getCell(colMap.updatedAt)),
+      statusHistory: parseStatusHistory(getCell(colMap.statusHistory), status),
     });
   }
 
@@ -638,7 +787,12 @@ export function areNpdListsEqual(a: NpdItem[], b: NpdItem[]): boolean {
       x.vendor !== y.vendor ||
       x.processCompleted !== y.processCompleted ||
       x.targetLaunch !== y.targetLaunch ||
-      x.remarks !== y.remarks
+      x.remarks !== y.remarks ||
+      (x.imageUrl || '') !== (y.imageUrl || '') ||
+      (x.createdAt || '') !== (y.createdAt || '') ||
+      (x.updatedAt || '') !== (y.updatedAt || '') ||
+      serializeStatusHistory(x.statusHistory) !==
+        serializeStatusHistory(y.statusHistory)
     ) {
       return false;
     }
@@ -747,6 +901,10 @@ export function buildStructuredSheetRows(items: NpdItem[]): (string | number)[][
       item.processCompleted,
       item.targetLaunch,
       item.remarks,
+      item.imageUrl || '',
+      item.createdAt || '',
+      item.updatedAt || '',
+      serializeStatusHistory(item.statusHistory),
     ]);
   });
 
@@ -767,6 +925,10 @@ export function buildStructuredSheetRows(items: NpdItem[]): (string | number)[][
     '',
     `${metrics.scheduled2027} รายการเปิดตัว`,
     '',
+    '',
+    '',
+    '',
+    '',
   ]);
 
   return rows;
@@ -778,7 +940,7 @@ export function exportNpdItemsToCsv(items: NpdItem[]): string {
   const body = structuredRows
     .map((row) => {
       const padded = [...row];
-      while (padded.length < 16) padded.push('');
+      while (padded.length < NPD_COLUMNS.length) padded.push('');
       return padded.map(escapeCsvCell).join(',');
     })
     .join('\r\n');

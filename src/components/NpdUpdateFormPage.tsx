@@ -5,6 +5,7 @@ import {
   Copy,
   Edit3,
   FileSpreadsheet,
+  History,
   Plus,
   RotateCcw,
   Save,
@@ -13,9 +14,15 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { NpdItem, NpdStatus, PersonRole, SheetConnection } from '../types/npd';
+import { NpdItem, NpdStatus, PersonRole, SheetConnection, StatusUpdateEntry } from '../types/npd';
 import { NPD_STATUS_OPTIONS } from '../data/initialNpdData';
+import {
+  getCurrentDateTimeString,
+  getTodayDateString,
+} from '../utils/npdHelpers';
 import { EMPTY_DRAFT } from './NpdItemDrawer';
+import { ProductImageField } from './ProductImageField';
+import { ProductThumbnail } from './ProductThumbnail';
 
 interface NpdUpdateFormPageProps {
   items: NpdItem[];
@@ -130,6 +137,7 @@ export const NpdUpdateFormPage: React.FC<NpdUpdateFormPageProps> = ({
     null
   );
   const [newPersonInput, setNewPersonInput] = useState<string>('');
+  const [statusUpdateNote, setStatusUpdateNote] = useState<string>('');
 
   // Manager modal input state
   const [managerBrandInput, setManagerBrandInput] = useState<string>('');
@@ -164,6 +172,7 @@ export const NpdUpdateFormPage: React.FC<NpdUpdateFormPageProps> = ({
         setAddingCategory(false);
         setAddingPersonField(null);
         setNewPersonInput('');
+        setStatusUpdateNote('');
         setIsModalOpen(true);
       }
       onConsumeInitialSelection?.();
@@ -280,17 +289,19 @@ export const NpdUpdateFormPage: React.FC<NpdUpdateFormPageProps> = ({
 
   const isDirty = useMemo(() => {
     if (!isModalOpen) return false;
+    if (statusUpdateNote.trim() !== '') return true;
     if (isNewMode) {
       return (
         draft.description.trim() !== '' ||
         draft.itemCode.trim() !== '' ||
         draft.concept.trim() !== '' ||
-        draft.remarks.trim() !== ''
+        draft.remarks.trim() !== '' ||
+        (draft.imageUrl || '').trim() !== ''
       );
     }
     if (!originalItem) return false;
     return JSON.stringify(draft) !== JSON.stringify(originalItem);
-  }, [draft, originalItem, isNewMode, isModalOpen]);
+  }, [draft, originalItem, isNewMode, isModalOpen, statusUpdateNote]);
 
   // Close popup ONLY if currently edited item was deleted AND user hasn't made unsaved edits
   useEffect(() => {
@@ -340,6 +351,7 @@ export const NpdUpdateFormPage: React.FC<NpdUpdateFormPageProps> = ({
     setNewCategoryInput('');
     setAddingPersonField(null);
     setNewPersonInput('');
+    setStatusUpdateNote('');
     setIsModalOpen(true);
   };
 
@@ -356,6 +368,7 @@ export const NpdUpdateFormPage: React.FC<NpdUpdateFormPageProps> = ({
     setNewCategoryInput('');
     setAddingPersonField(null);
     setNewPersonInput('');
+    setStatusUpdateNote('');
     setIsModalOpen(true);
   };
 
@@ -393,23 +406,62 @@ export const NpdUpdateFormPage: React.FC<NpdUpdateFormPageProps> = ({
     setAddingPersonField(null);
   };
 
-  const buildCleanedDraft = (): NpdItem => ({
-    ...draft,
-    itemCode: draft.itemCode.trim(),
-    description: draft.description.trim(),
-    brand: draft.brand.trim(),
-    category: draft.category.trim(),
-    type: draft.type.trim(),
-    concept: draft.concept.trim(),
-    source: draft.source.trim(),
-    designer: draft.designer.trim(),
-    purchaser: draft.purchaser.trim(),
-    marketing: draft.marketing.trim(),
-    vendor: draft.vendor.trim(),
-    processCompleted: draft.processCompleted.trim(),
-    targetLaunch: draft.targetLaunch.trim(),
-    remarks: draft.remarks.trim(),
-  });
+  const buildCleanedDraft = (): NpdItem => {
+    const nowTs = getCurrentDateTimeString();
+    const existingHistory = draft.statusHistory || [];
+    const statusChanged =
+      !isNewMode && originalItem && draft.status !== originalItem.status;
+    const noteText = statusUpdateNote.trim();
+    const updater =
+      draft.purchaser.trim() ||
+      draft.designer.trim() ||
+      draft.marketing.trim() ||
+      undefined;
+
+    let nextHistory: StatusUpdateEntry[] = existingHistory;
+    if (isNewMode) {
+      const entry: StatusUpdateEntry = {
+        id: `sh-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        updatedAt: nowTs,
+        status: draft.status,
+        note: noteText || 'บันทึกรายการสินค้าครั้งแรก',
+        updatedBy: updater,
+      };
+      nextHistory = [entry, ...existingHistory];
+    } else if (statusChanged || noteText) {
+      const entry: StatusUpdateEntry = {
+        id: `sh-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        updatedAt: nowTs,
+        status: draft.status,
+        note: noteText || `อัปเดตสถานะเป็น ${draft.status}`,
+        updatedBy: updater,
+      };
+      nextHistory = [entry, ...existingHistory];
+    }
+
+    return {
+      ...draft,
+      itemCode: draft.itemCode.trim(),
+      description: draft.description.trim(),
+      brand: draft.brand.trim(),
+      category: draft.category.trim(),
+      type: draft.type.trim(),
+      concept: draft.concept.trim(),
+      source: draft.source.trim(),
+      designer: draft.designer.trim(),
+      purchaser: draft.purchaser.trim(),
+      marketing: draft.marketing.trim(),
+      vendor: draft.vendor.trim(),
+      processCompleted: draft.processCompleted.trim(),
+      targetLaunch: draft.targetLaunch.trim(),
+      remarks: draft.remarks.trim(),
+      imageUrl: (draft.imageUrl || '').trim(),
+      createdAt:
+        (draft.createdAt || '').trim() || (isNewMode ? getTodayDateString() : ''),
+      updatedAt: nowTs,
+      statusHistory: nextHistory,
+    };
+  };
 
   const handleSave = (mode: 'close' | 'next') => {
     setFormError(null);
@@ -426,6 +478,7 @@ export const NpdUpdateFormPage: React.FC<NpdUpdateFormPageProps> = ({
     if (cleaned.marketing) onAddPerson('marketing', cleaned.marketing);
 
     onSaveItem(cleaned, isNewMode);
+    setStatusUpdateNote('');
 
     if (mode === 'close') {
       setConfirmDiscard(false);
@@ -464,6 +517,7 @@ export const NpdUpdateFormPage: React.FC<NpdUpdateFormPageProps> = ({
     setFormError(null);
     setSavedFeedback(null);
     setConfirmDiscard(false);
+    setStatusUpdateNote('');
     if (originalItem) {
       setDraft({ ...originalItem });
     } else {
@@ -491,7 +545,11 @@ export const NpdUpdateFormPage: React.FC<NpdUpdateFormPageProps> = ({
       seq: items.length + 1,
       itemCode: '',
       description: `${draft.description} (สำเนา)`,
+      createdAt: getTodayDateString(),
+      updatedAt: getCurrentDateTimeString(),
+      statusHistory: [],
     });
+    setStatusUpdateNote('');
     setSavedFeedback('คัดลอกข้อมูลเป็นรายการใหม่แล้ว แก้ไขชื่อ/รหัสแล้วกดบันทึกได้เลย');
   };
 
@@ -680,12 +738,19 @@ export const NpdUpdateFormPage: React.FC<NpdUpdateFormPageProps> = ({
                 }`}
               >
                 <div>
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="text-xs font-semibold text-slate-900 group-hover:text-blue-800">
-                      <span className="mr-1.5 font-mono text-slate-400 tabular-nums">
-                        {String(item.seq).padStart(2, '0')}
-                      </span>
-                      {item.description}
+                  <div className="flex items-start justify-between gap-2.5">
+                    <div className="flex min-w-0 items-start gap-2.5">
+                      <ProductThumbnail
+                        src={item.imageUrl}
+                        alt={item.description}
+                        size="sm"
+                      />
+                      <div className="min-w-0 text-xs font-semibold text-slate-900 group-hover:text-blue-800">
+                        <span className="mr-1.5 font-mono text-slate-400 tabular-nums">
+                          {String(item.seq).padStart(2, '0')}
+                        </span>
+                        {item.description}
+                      </div>
                     </div>
                     <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-semibold text-blue-700">
                       <Edit3 className="h-3 w-3" />
@@ -693,7 +758,7 @@ export const NpdUpdateFormPage: React.FC<NpdUpdateFormPageProps> = ({
                     </span>
                   </div>
 
-                  <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500">
+                  <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500">
                     <span className="font-semibold text-slate-800">
                       {item.brand || 'ไม่ระบุแบรนด์'}
                     </span>
@@ -714,6 +779,12 @@ export const NpdUpdateFormPage: React.FC<NpdUpdateFormPageProps> = ({
                       {item.status}
                     </span>
                   </div>
+
+                  {item.createdAt && (
+                    <div className="mt-1 font-mono text-[11px] text-slate-400 tabular-nums">
+                      บันทึกครั้งแรก: {item.createdAt}
+                    </div>
+                  )}
 
                   {item.concept && (
                     <p className="mt-2 line-clamp-2 text-[11px] leading-relaxed text-slate-600">
@@ -890,6 +961,12 @@ export const NpdUpdateFormPage: React.FC<NpdUpdateFormPageProps> = ({
                       />
                     </div>
                   </div>
+
+                  <ProductImageField
+                    value={draft.imageUrl}
+                    onChange={(nextUrl) => updateField('imageUrl', nextUrl)}
+                    productLabel={draft.description || 'รูปสินค้า'}
+                  />
 
                   <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
                     <div>
@@ -1134,6 +1211,94 @@ export const NpdUpdateFormPage: React.FC<NpdUpdateFormPageProps> = ({
                       <option value="แผนใหม่ปี 2027" />
                     </datalist>
                   </div>
+
+                  <div className="space-y-2.5 rounded-lg border border-slate-200 bg-slate-50/70 p-4">
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="text-xs font-semibold text-slate-900">
+                        อัปเดตความคืบหน้า & ประวัติสถานะ
+                      </label>
+                      <span className="font-mono text-[11px] text-slate-500 tabular-nums">
+                        ประวัติ {(draft.statusHistory || []).length} ครั้ง
+                      </span>
+                    </div>
+                    <input
+                      type="text"
+                      value={statusUpdateNote}
+                      onChange={(e) => setStatusUpdateNote(e.target.value)}
+                      placeholder="พิมพ์สิ่งที่อัปเดตในครั้งนี้ (เช่น ส่งแบบให้ผู้ผลิต, รอตัวอย่างสินค้า)..."
+                      className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none"
+                    />
+                    {(draft.statusHistory || []).length > 0 ? (
+                      <ul className="max-h-40 divide-y divide-slate-200 overflow-y-auto rounded-md border border-slate-200 bg-white">
+                        {(draft.statusHistory || []).map((entry) => (
+                          <li
+                            key={entry.id}
+                            className="flex items-start justify-between gap-2 px-3 py-2 text-[11px]"
+                          >
+                            <div className="min-w-0">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span
+                                  className={`font-semibold ${getStatusToneText(
+                                    entry.status
+                                  )}`}
+                                >
+                                  {entry.status}
+                                </span>
+                                {entry.updatedAt && (
+                                  <>
+                                    <span aria-hidden="true" className="text-slate-300">
+                                      ·
+                                    </span>
+                                    <span className="font-mono text-slate-500 tabular-nums">
+                                      {entry.updatedAt}
+                                    </span>
+                                  </>
+                                )}
+                                {entry.updatedBy && (
+                                  <>
+                                    <span aria-hidden="true" className="text-slate-300">
+                                      ·
+                                    </span>
+                                    <span className="text-slate-500">
+                                      โดย {entry.updatedBy}
+                                    </span>
+                                  </>
+                                )}
+                              </div>
+                              {entry.note && (
+                                <p className="mt-0.5 text-slate-700">
+                                  {entry.note}
+                                </p>
+                              )}
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                updateField(
+                                  'statusHistory',
+                                  (draft.statusHistory || []).filter(
+                                    (h) => h.id !== entry.id
+                                  )
+                                )
+                              }
+                              className="shrink-0 rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                              title="ลบประวัตินี้"
+                              aria-label="ลบประวัตินี้"
+                            >
+                              <Trash2 className="h-3 w-3" />
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    ) : (
+                      <div className="flex items-center gap-1.5 text-[11px] text-slate-400">
+                        <History className="h-3.5 w-3.5 shrink-0" />
+                        <span>
+                          เมื่อเปลี่ยนสถานะหรือกรอกข้อความอัปเดตด้านบนแล้วบันทึก ระบบจะเก็บประวัติให้โดยอัตโนมัติ
+                        </span>
+                      </div>
+                    )}
+                  </div>
                 </div>
 
                 {/* Section 3: Team & Vendor */}
@@ -1259,7 +1424,34 @@ export const NpdUpdateFormPage: React.FC<NpdUpdateFormPageProps> = ({
                     4. กำหนดการเปิดตัวและหมายเหตุ (Schedule & Remarks)
                   </h4>
 
-                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                    <div>
+                      <div className="mb-1.5 flex items-center justify-between gap-1">
+                        <label className="block text-xs font-medium text-slate-700">
+                          วันที่บันทึกครั้งแรก
+                        </label>
+                        {!draft.createdAt && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateField('createdAt', getTodayDateString())
+                            }
+                            className="text-[11px] font-medium text-blue-700 hover:underline"
+                          >
+                            ใช้วันนี้
+                          </button>
+                        )}
+                      </div>
+                      <input
+                        type="date"
+                        value={draft.createdAt || ''}
+                        onChange={(e) =>
+                          updateField('createdAt', e.target.value)
+                        }
+                        className="w-full rounded-md border border-slate-300 px-3 py-2 font-mono text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+                      />
+                    </div>
+
                     <div>
                       <label className="mb-1.5 block text-xs font-medium text-slate-700">
                         กำหนดเสร็จออกแบบ (Process Completed)
@@ -1270,7 +1462,7 @@ export const NpdUpdateFormPage: React.FC<NpdUpdateFormPageProps> = ({
                         onChange={(e) =>
                           updateField('processCompleted', e.target.value)
                         }
-                        className="w-full rounded-md border border-slate-300 px-3 py-2 font-mono text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                        className="w-full rounded-md border border-slate-300 px-3 py-2 font-mono text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
                       />
                     </div>
 
@@ -1284,10 +1476,16 @@ export const NpdUpdateFormPage: React.FC<NpdUpdateFormPageProps> = ({
                         onChange={(e) =>
                           updateField('targetLaunch', e.target.value)
                         }
-                        className="w-full rounded-md border border-slate-300 px-3 py-2 font-mono text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                        className="w-full rounded-md border border-slate-300 px-3 py-2 font-mono text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
                       />
                     </div>
                   </div>
+
+                  {draft.updatedAt && (
+                    <div className="font-mono text-[11px] text-slate-500 tabular-nums">
+                      อัปเดตสถานะ / ข้อมูลล่าสุด: {draft.updatedAt}
+                    </div>
+                  )}
 
                   <div>
                     <label className="mb-1.5 block text-xs font-medium text-slate-700">

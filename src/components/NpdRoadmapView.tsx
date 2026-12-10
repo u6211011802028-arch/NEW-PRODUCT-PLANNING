@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Calendar } from 'lucide-react';
 import { NpdItem, NpdStatus } from '../types/npd';
+import { ProductThumbnail } from './ProductThumbnail';
 
 interface NpdRoadmapViewProps {
   items: NpdItem[];
@@ -183,30 +184,41 @@ export const NpdRoadmapView: React.FC<NpdRoadmapViewProps> = ({
                           item.status
                         )}`}
                       >
-                        <div className="text-xs font-semibold text-slate-900">
-                          {item.description}
-                        </div>
-                        <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500">
-                          <span className="font-medium text-slate-700">
-                            {item.brand || 'ไม่ระบุแบรนด์'}
-                          </span>
-                          {item.itemCode && (
-                            <>
-                              <span aria-hidden="true">·</span>
-                              <span className="font-mono font-medium text-indigo-800">
-                                {item.itemCode}
+                        <div className="flex items-start gap-2">
+                          {item.imageUrl && (
+                            <ProductThumbnail
+                              src={item.imageUrl}
+                              alt={item.description}
+                              size="sm"
+                            />
+                          )}
+                          <div className="min-w-0 flex-1">
+                            <div className="text-xs font-semibold text-slate-900">
+                              {item.description}
+                            </div>
+                            <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500">
+                              <span className="font-medium text-slate-700">
+                                {item.brand || 'ไม่ระบุแบรนด์'}
                               </span>
-                            </>
-                          )}
-                          {item.purchaser && (
-                            <>
-                              <span aria-hidden="true">·</span>
-                              <span>{item.purchaser}</span>
-                            </>
-                          )}
+                              {item.itemCode && (
+                                <>
+                                  <span aria-hidden="true">·</span>
+                                  <span className="font-mono font-medium text-indigo-800">
+                                    {item.itemCode}
+                                  </span>
+                                </>
+                              )}
+                              {item.purchaser && (
+                                <>
+                                  <span aria-hidden="true">·</span>
+                                  <span>{item.purchaser}</span>
+                                </>
+                              )}
+                            </div>
+                          </div>
                         </div>
                         <div
-                          className={`mt-1 text-[11px] font-semibold ${getStatusToneText(
+                          className={`mt-1.5 text-[11px] font-semibold ${getStatusToneText(
                             item.status
                           )}`}
                         >

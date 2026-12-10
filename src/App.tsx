@@ -21,6 +21,7 @@ import {
   NpdStatus,
   PersonRole,
   SheetConnection,
+  StatusUpdateEntry,
 } from './types/npd';
 import {
   areNpdListsEqual,
@@ -30,6 +31,10 @@ import {
   parseCsvToNpdItems,
   reconcilePulledItemIds,
 } from './data/initialNpdData';
+import {
+  getCurrentDateTimeString,
+  getTodayDateString,
+} from './utils/npdHelpers';
 import {
   clearCachedToken,
   getAccessToken,
@@ -54,6 +59,8 @@ import { NpdBoardView } from './components/NpdBoardView';
 import { GoogleSheetsWorkspace } from './components/GoogleSheetsWorkspace';
 import { NpdUpdateFormPage } from './components/NpdUpdateFormPage';
 import { EMPTY_DRAFT, NpdItemDrawer } from './components/NpdItemDrawer';
+import { NpdStatusUpdateModal } from './components/NpdStatusUpdateModal';
+import { ImageLightboxModal } from './components/ProductThumbnail';
 import {
   ConfirmationConfig,
   ConfirmationDialog,
@@ -195,9 +202,16 @@ export default function App() {
   const [addingSidebarBrand, setAddingSidebarBrand] = useState(false);
   const [sidebarBrandInput, setSidebarBrandInput] = useState('');
 
-  // Drawer State
+  // Drawer, Status Modal & Image Preview State
   const [drawerItem, setDrawerItem] = useState<NpdItem | null>(null);
   const [isCreatingNew, setIsCreatingNew] = useState(false);
+  const [statusUpdateTargetId, setStatusUpdateTargetId] = useState<
+    string | null
+  >(null);
+  const [previewImage, setPreviewImage] = useState<{
+    src: string;
+    alt: string;
+  } | null>(null);
 
   // Google Auth State
   const [needsAuth, setNeedsAuth] = useState(true);
@@ -326,7 +340,10 @@ export default function App() {
   accessTokenRef.current = accessToken;
   const isEditingBusyRef = useRef<boolean>(false);
   isEditingBusyRef.current =
-    Boolean(drawerItem) || Boolean(confirmConfig) || isUpdateModalOpen;
+    Boolean(drawerItem) ||
+    Boolean(confirmConfig) ||
+    Boolean(statusUpdateTargetId) ||
+    isUpdateModalOpen;
   const hasPendingSyncRef = useRef<boolean>(hasPendingSync);
   hasPendingSyncRef.current = hasPendingSync;
   const writeInFlightCountRef = useRef<number>(0);
@@ -535,6 +552,23 @@ export default function App() {
     });
     return Array.from(set).sort((a, b) => a.localeCompare(b));
   }, [customMarketing, items]);
+
+  const allTeamMembers = useMemo(() => {
+    const set = new Set<string>([
+      ...allDesigners,
+      ...allPurchasers,
+      ...allMarketing,
+    ]);
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [allDesigners, allPurchasers, allMarketing]);
+
+  const statusUpdateItem = useMemo(
+    () =>
+      statusUpdateTargetId
+        ? items.find((i) => i.id === statusUpdateTargetId) || null
+        : null,
+    [items, statusUpdateTargetId]
+  );
 
   const handleAddBrand = (rawBrand: string) => {
     const trimmed = rawBrand.trim();
@@ -790,11 +824,59 @@ export default function App() {
   };
 
   const handleStatusChange = (id: string, status: NpdStatus) => {
-    const nextItems = items.map((item) =>
-      item.id === id ? { ...item, status } : item
-    );
+    const nowTs = getCurrentDateTimeString();
+    const nextItems = items.map((item) => {
+      if (item.id !== id) return item;
+      const entry: StatusUpdateEntry = {
+        id: `sh-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        updatedAt: nowTs,
+        status,
+        note: `เปลี่ยนสถานะเป็น ${status}`,
+      };
+      return {
+        ...item,
+        status,
+        updatedAt: nowTs,
+        statusHistory: [entry, ...(item.statusHistory || [])],
+      };
+    });
     setItems(nextItems);
     void syncViaAppsScriptIfEnabled(nextItems, 'อัปเดตสถานะแล้ว');
+  };
+
+  const handleSaveStatusUpdate = (
+    itemId: string,
+    nextStatus: NpdStatus,
+    entry: StatusUpdateEntry
+  ) => {
+    const nextItems = items.map((item) => {
+      if (item.id !== itemId) return item;
+      return {
+        ...item,
+        status: nextStatus,
+        updatedAt: entry.updatedAt,
+        statusHistory: [entry, ...(item.statusHistory || [])],
+      };
+    });
+    setItems(nextItems);
+    void syncViaAppsScriptIfEnabled(
+      nextItems,
+      `อัปเดตสถานะเป็น ${nextStatus} แล้ว`
+    );
+  };
+
+  const handleDeleteStatusHistoryEntry = (itemId: string, entryId: string) => {
+    const nextItems = items.map((item) => {
+      if (item.id !== itemId) return item;
+      return {
+        ...item,
+        statusHistory: (item.statusHistory || []).filter(
+          (e) => e.id !== entryId
+        ),
+      };
+    });
+    setItems(nextItems);
+    void syncViaAppsScriptIfEnabled(nextItems, 'ลบประวัติอัปเดตสถานะแล้ว');
   };
 
   const handleSaveItem = (savedItem: NpdItem) => {
@@ -865,7 +947,7 @@ export default function App() {
     setConfirmConfig({
       title: 'ยืนยันการสร้าง Google Sheet ใหม่',
       description:
-        'ระบบจะสร้างไฟล์สเปรดชีตใหม่ในบัญชี Google ของคุณ และเขียนข้อมูลแผนผลิตภัณฑ์ใหม่ทั้ง 16 คอลัมน์ลงในแท็บ NPD_2027',
+        'ระบบจะสร้างไฟล์สเปรดชีตใหม่ในบัญชี Google ของคุณ และเขียนข้อมูลแผนผลิตภัณฑ์ใหม่ทั้ง 20 คอลัมน์ลงในแท็บ NPD_2027',
       details: [
         `ชื่อไฟล์: ${title.trim() || 'NEW PRODUCT PLANNING 2027 • NPD TRACKER'}`,
         `จำนวนรายการที่จะเขียน: ${items.length} รายการ`,
@@ -1012,7 +1094,7 @@ export default function App() {
     setConfirmConfig({
       title: 'ยืนยันการอัปเดตข้อมูลขึ้น Google Sheets',
       description:
-        'ระบบจะล้างข้อมูลเดิมในช่วง A1:P500 ของแท็บที่เลือก แล้วเขียนข้อมูลแผนสินค้า 2027 ชุดปัจจุบันลงไปแทนที่',
+        'ระบบจะล้างข้อมูลเดิมในช่วง A1:T1000 ของแท็บที่เลือก แล้วเขียนข้อมูลแผนสินค้า 2027 ชุดปัจจุบันลงไปแทนที่',
       details: [
         `ไฟล์ปลายทาง: ${spreadsheetTitle}`,
         `แท็บปลายทาง: ${sheetTitle}`,
@@ -1409,6 +1491,9 @@ export default function App() {
       seq: items.length + 1,
       itemCode: '',
       description: `${sourceItem.description} (สำเนา)`,
+      createdAt: getTodayDateString(),
+      updatedAt: getCurrentDateTimeString(),
+      statusHistory: [],
     });
   };
 
@@ -2071,6 +2156,8 @@ export default function App() {
                 onBrandFilterChange={setBrandFilter}
                 onClearMetricFilter={() => setMetricFilter('all')}
                 onStatusChange={handleStatusChange}
+                onOpenStatusUpdate={(item) => setStatusUpdateTargetId(item.id)}
+                onPreviewImage={(src, alt) => setPreviewImage({ src, alt })}
                 onSelectItem={openEditDrawer}
                 onCreateNew={openNewDrawer}
               />
@@ -2110,6 +2197,8 @@ export default function App() {
             <NpdBoardView
               items={items}
               onStatusChange={handleStatusChange}
+              onOpenStatusUpdate={(item) => setStatusUpdateTargetId(item.id)}
+              onPreviewImage={(src, alt) => setPreviewImage({ src, alt })}
               onSelectItem={openEditDrawer}
             />
           )}
@@ -2230,6 +2319,21 @@ export default function App() {
           setIsCreatingNew(false);
           setActiveView('update');
         }}
+      />
+
+      {/* Status Update & Timeline Modal */}
+      <NpdStatusUpdateModal
+        item={statusUpdateItem}
+        availableTeam={allTeamMembers}
+        onClose={() => setStatusUpdateTargetId(null)}
+        onSaveStatusUpdate={handleSaveStatusUpdate}
+        onDeleteHistoryEntry={handleDeleteStatusHistoryEntry}
+      />
+
+      {/* Product Image Lightbox */}
+      <ImageLightboxModal
+        image={previewImage}
+        onClose={() => setPreviewImage(null)}
       />
 
       {/* Mandatory Confirmation Dialog */}

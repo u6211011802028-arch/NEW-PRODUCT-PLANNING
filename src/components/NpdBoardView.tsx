@@ -1,11 +1,14 @@
 import React, { useMemo, useState } from 'react';
-import { Search, X } from 'lucide-react';
+import { History, Search, X } from 'lucide-react';
 import { NpdItem, NpdStatus } from '../types/npd';
 import { NPD_STATUS_OPTIONS } from '../data/initialNpdData';
+import { ProductThumbnail } from './ProductThumbnail';
 
 interface NpdBoardViewProps {
   items: NpdItem[];
   onStatusChange: (id: string, status: NpdStatus) => void;
+  onOpenStatusUpdate: (item: NpdItem) => void;
+  onPreviewImage: (src: string, alt: string) => void;
   onSelectItem: (item: NpdItem) => void;
 }
 
@@ -45,6 +48,8 @@ function getStatusSelectClasses(status: NpdStatus): string {
 export const NpdBoardView: React.FC<NpdBoardViewProps> = ({
   items,
   onStatusChange,
+  onOpenStatusUpdate,
+  onPreviewImage,
   onSelectItem,
 }) => {
   const [groupMode, setGroupMode] = useState<GroupMode>('status');
@@ -199,89 +204,123 @@ export const NpdBoardView: React.FC<NpdBoardViewProps> = ({
                   ไม่มีรายการในกลุ่มนี้
                 </div>
               ) : (
-                col.items.map((item) => (
-                  <div
-                    key={item.id}
-                    onClick={() => onSelectItem(item)}
-                    className="cursor-pointer space-y-2.5 p-3.5 transition-colors hover:bg-blue-50/45"
-                  >
-                    <div>
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onSelectItem(item);
-                        }}
-                        className="text-left text-xs font-semibold text-slate-900 hover:text-blue-700"
-                      >
-                        <span className="mr-1.5 font-mono text-slate-400 tabular-nums">
-                          {String(item.seq).padStart(2, '0')}
-                        </span>
-                        {item.description}
-                      </button>
-                      <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500">
-                        <span className="font-medium text-slate-700">
-                          {item.brand || 'ไม่ระบุแบรนด์'}
-                        </span>
-                        <span aria-hidden="true">·</span>
-                        <span>{item.type}</span>
-                        {item.itemCode && (
-                          <>
-                            <span aria-hidden="true">·</span>
-                            <span className="font-mono font-medium text-indigo-800">
-                              {item.itemCode}
+                col.items.map((item) => {
+                  const latestUpdate = item.statusHistory?.[0];
+                  return (
+                    <div
+                      key={item.id}
+                      onClick={() => onSelectItem(item)}
+                      className="cursor-pointer space-y-2.5 p-3.5 transition-colors hover:bg-blue-50/45"
+                    >
+                      <div className="flex items-start gap-2.5">
+                        {item.imageUrl && (
+                          <div onClick={(e) => e.stopPropagation()}>
+                            <ProductThumbnail
+                              src={item.imageUrl}
+                              alt={item.description}
+                              size="sm"
+                              onPreview={onPreviewImage}
+                            />
+                          </div>
+                        )}
+                        <div className="min-w-0 flex-1">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onSelectItem(item);
+                            }}
+                            className="text-left text-xs font-semibold text-slate-900 hover:text-blue-700"
+                          >
+                            <span className="mr-1.5 font-mono text-slate-400 tabular-nums">
+                              {String(item.seq).padStart(2, '0')}
                             </span>
-                          </>
-                        )}
-                        {item.source && (
-                          <>
+                            {item.description}
+                          </button>
+                          <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500">
+                            <span className="font-medium text-slate-700">
+                              {item.brand || 'ไม่ระบุแบรนด์'}
+                            </span>
                             <span aria-hidden="true">·</span>
-                            <span>{item.source}</span>
-                          </>
-                        )}
+                            <span>{item.type}</span>
+                            {item.itemCode && (
+                              <>
+                                <span aria-hidden="true">·</span>
+                                <span className="font-mono font-medium text-indigo-800">
+                                  {item.itemCode}
+                                </span>
+                              </>
+                            )}
+                            {item.createdAt && (
+                              <>
+                                <span aria-hidden="true">·</span>
+                                <span className="font-mono text-slate-400 tabular-nums">
+                                  {item.createdAt}
+                                </span>
+                              </>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+
+                      {item.concept && (
+                        <p className="line-clamp-2 text-[11px] leading-relaxed text-slate-600">
+                          {item.concept}
+                        </p>
+                      )}
+
+                      {latestUpdate?.note && (
+                        <p className="line-clamp-1 text-[11px] text-blue-800">
+                          อัปเดต: {latestUpdate.note}
+                        </p>
+                      )}
+
+                      <div
+                        className="flex items-center justify-between gap-2 pt-1"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <span
+                          className={`font-mono text-[11px] tabular-nums ${
+                            item.targetLaunch
+                              ? 'font-semibold text-emerald-700'
+                              : 'text-slate-400'
+                          }`}
+                        >
+                          {item.targetLaunch
+                            ? `เปิดตัว ${item.targetLaunch}`
+                            : 'ยังไม่ระบุวันขาย'}
+                        </span>
+                        <div className="flex items-center gap-1">
+                          <select
+                            aria-label={`เปลี่ยนสถานะของ ${item.description}`}
+                            value={item.status}
+                            onChange={(e) =>
+                              onStatusChange(item.id, e.target.value as NpdStatus)
+                            }
+                            className={`max-w-[145px] cursor-pointer rounded-md border px-2 py-1 text-[11px] font-medium focus:border-blue-600 focus:outline-none ${getStatusSelectClasses(
+                              item.status
+                            )}`}
+                          >
+                            {NPD_STATUS_OPTIONS.map((opt) => (
+                              <option key={opt} value={opt}>
+                                {opt}
+                              </option>
+                            ))}
+                          </select>
+                          <button
+                            type="button"
+                            onClick={() => onOpenStatusUpdate(item)}
+                            title="อัปเดตสถานะและดูประวัติ"
+                            aria-label={`อัปเดตสถานะของ ${item.description}`}
+                            className="shrink-0 rounded-md border border-slate-200 bg-white p-1.5 text-slate-600 hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700"
+                          >
+                            <History className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
                       </div>
                     </div>
-
-                    {item.concept && (
-                      <p className="line-clamp-2 text-[11px] leading-relaxed text-slate-600">
-                        {item.concept}
-                      </p>
-                    )}
-
-                    <div
-                      className="flex items-center justify-between gap-2 pt-1"
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      <span
-                        className={`font-mono text-[11px] tabular-nums ${
-                          item.targetLaunch
-                            ? 'font-semibold text-emerald-700'
-                            : 'text-slate-400'
-                        }`}
-                      >
-                        {item.targetLaunch
-                          ? `เปิดตัว ${item.targetLaunch}`
-                          : 'ยังไม่ระบุวันขาย'}
-                      </span>
-                      <select
-                        aria-label={`เปลี่ยนสถานะของ ${item.description}`}
-                        value={item.status}
-                        onChange={(e) =>
-                          onStatusChange(item.id, e.target.value as NpdStatus)
-                        }
-                        className={`max-w-[165px] cursor-pointer rounded-md border px-2 py-1 text-[11px] font-medium focus:border-blue-600 focus:outline-none ${getStatusSelectClasses(
-                          item.status
-                        )}`}
-                      >
-                        {NPD_STATUS_OPTIONS.map((opt) => (
-                          <option key={opt} value={opt}>
-                            {opt}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  </div>
-                ))
+                  );
+                })
               )}
             </div>
           </div>
