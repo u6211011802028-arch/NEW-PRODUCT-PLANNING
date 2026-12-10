@@ -54,3 +54,5 @@ export interface SheetConnection {
 }
 
 export type ActiveView = 'table' | 'roadmap' | 'board' | 'update' | 'sheets';
+
+export type PersonRole = 'designer' | 'purchaser' | 'marketing';

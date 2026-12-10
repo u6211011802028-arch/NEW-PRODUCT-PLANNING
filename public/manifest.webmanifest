@@ -1,0 +1,17 @@
+{
+  "name": "NPD Tracker 2027",
+  "short_name": "NPD 2027",
+  "description": "ระบบติดตามสถานะการพัฒนาผลิตภัณฑ์ใหม่และการวางแผนออกสู่ตลาด ประจำปี 2027 เชื่อมต่อกับ Google Sheets",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#F6F8FB",
+  "theme_color": "#1D4ED8",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

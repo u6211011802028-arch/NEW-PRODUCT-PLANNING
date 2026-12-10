@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <defs>
+    <linearGradient id="npdBg" x1="64" y1="32" x2="448" y2="480" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1D4ED8" />
+      <stop offset="100%" stop-color="#172554" />
+    </linearGradient>
+  </defs>
+
+  <!-- App Icon Tile -->
+  <rect width="512" height="512" rx="112" fill="url(#npdBg)" />
+
+  <!-- Isometric Cube: Top Face -->
+  <polygon points="240,146 334,198 240,250 146,198" fill="#FFFFFF" />
+  <!-- Isometric Cube: Left Face -->
+  <polygon points="136,214 231,266 231,374 136,322" fill="#FFFFFF" />
+  <!-- Isometric Cube: Right Face -->
+  <polygon points="344,214 249,266 249,374 344,322" fill="#FFFFFF" />
+
+  <!-- Launch Arrow with Checkmark Cutout -->
+  <path
+    fill="#FFFFFF"
+    fill-rule="evenodd"
+    clip-rule="evenodd"
+    d="M312 126L416 96L398 202L368 176L336 210L308 184L340 150L312 126ZM358 148L374 164L400 132L390 124L373 145L366 138L358 148Z"
+  />
+
+  <!-- Milestone Path -->
+  <path
+    d="M254 406L364 346V218"
+    stroke="#FFFFFF"
+    stroke-width="14"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+
+  <!-- Milestone Nodes (Emerald + Amber) -->
+  <circle cx="242" cy="412" r="20" fill="#10B981" stroke="#172554" stroke-width="6" />
+  <circle cx="364" cy="346" r="20" fill="#F59E0B" stroke="#172554" stroke-width="6" />
+</svg>

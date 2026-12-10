@@ -13,7 +13,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { NpdItem, NpdStatus, SheetConnection } from '../types/npd';
+import { NpdItem, NpdStatus, PersonRole, SheetConnection } from '../types/npd';
 import { NPD_STATUS_OPTIONS } from '../data/initialNpdData';
 import { EMPTY_DRAFT } from './NpdItemDrawer';
 
@@ -26,10 +26,15 @@ interface NpdUpdateFormPageProps {
   isSyncing: boolean;
   customBrands: string[];
   customCategories: string[];
+  customDesigners: string[];
+  customPurchasers: string[];
+  customMarketing: string[];
   onAddBrand: (brand: string) => void;
   onAddCategory: (category: string) => void;
+  onAddPerson: (role: PersonRole, name: string) => void;
   onRemoveBrand: (brand: string) => void;
   onRemoveCategory: (category: string) => void;
+  onRemovePerson: (role: PersonRole, name: string) => void;
   onEditingModalChange?: (isOpen: boolean) => void;
   onSaveItem: (item: NpdItem, isNew: boolean) => void;
   onRequestDeleteItem: (item: NpdItem) => void;
@@ -89,10 +94,15 @@ export const NpdUpdateFormPage: React.FC<NpdUpdateFormPageProps> = ({
   isSyncing,
   customBrands,
   customCategories,
+  customDesigners,
+  customPurchasers,
+  customMarketing,
   onAddBrand,
   onAddCategory,
+  onAddPerson,
   onRemoveBrand,
   onRemoveCategory,
+  onRemovePerson,
   onEditingModalChange,
   onSaveItem,
   onRequestDeleteItem,
@@ -111,15 +121,22 @@ export const NpdUpdateFormPage: React.FC<NpdUpdateFormPageProps> = ({
   const [savedFeedback, setSavedFeedback] = useState<string | null>(null);
   const [confirmDiscard, setConfirmDiscard] = useState<boolean>(false);
 
-  // Inline brand / category creator state inside the item popup
+  // Inline brand / category / person creator state inside the item popup
   const [addingBrand, setAddingBrand] = useState<boolean>(false);
   const [newBrandInput, setNewBrandInput] = useState<string>('');
   const [addingCategory, setAddingCategory] = useState<boolean>(false);
   const [newCategoryInput, setNewCategoryInput] = useState<string>('');
+  const [addingPersonField, setAddingPersonField] = useState<PersonRole | null>(
+    null
+  );
+  const [newPersonInput, setNewPersonInput] = useState<string>('');
 
   // Manager modal input state
   const [managerBrandInput, setManagerBrandInput] = useState<string>('');
   const [managerCategoryInput, setManagerCategoryInput] = useState<string>('');
+  const [managerPersonRole, setManagerPersonRole] =
+    useState<PersonRole>('designer');
+  const [managerPersonInput, setManagerPersonInput] = useState<string>('');
 
   // Notify parent when popup or manager modal is open so background sync pauses
   useEffect(() => {
@@ -145,6 +162,8 @@ export const NpdUpdateFormPage: React.FC<NpdUpdateFormPageProps> = ({
         setConfirmDiscard(false);
         setAddingBrand(false);
         setAddingCategory(false);
+        setAddingPersonField(null);
+        setNewPersonInput('');
         setIsModalOpen(true);
       }
       onConsumeInitialSelection?.();
@@ -154,33 +173,44 @@ export const NpdUpdateFormPage: React.FC<NpdUpdateFormPageProps> = ({
   const suggestions = useMemo(() => {
     const brands = new Set<string>(['SAKURA', 'I-PAINT', ...customBrands]);
     const categories = new Set<string>(['ART', ...customCategories]);
-    const designers = new Set<string>();
-    const purchasers = new Set<string>();
-    const marketing = new Set<string>();
+    const designers = new Set<string>(['Bo', ...customDesigners]);
+    const purchasers = new Set<string>(['Dew', 'Faii', ...customPurchasers]);
+    const marketing = new Set<string>(['Terdkwan', ...customMarketing]);
     const vendors = new Set<string>();
 
     items.forEach((item) => {
       if (item.brand) brands.add(item.brand);
       if (item.category) categories.add(item.category);
-      if (item.designer) designers.add(item.designer);
-      if (item.purchaser) purchasers.add(item.purchaser);
-      if (item.marketing) marketing.add(item.marketing);
+      if (item.designer?.trim()) designers.add(item.designer.trim());
+      if (item.purchaser?.trim()) purchasers.add(item.purchaser.trim());
+      if (item.marketing?.trim()) marketing.add(item.marketing.trim());
       if (item.vendor) vendors.add(item.vendor);
     });
 
     return {
       brands: Array.from(brands).sort(),
       categories: Array.from(categories).sort(),
-      designers: Array.from(designers).sort(),
-      purchasers: Array.from(purchasers).sort(),
-      marketing: Array.from(marketing).sort(),
+      designer: Array.from(designers).sort((a, b) => a.localeCompare(b)),
+      purchaser: Array.from(purchasers).sort((a, b) => a.localeCompare(b)),
+      marketing: Array.from(marketing).sort((a, b) => a.localeCompare(b)),
       vendors: Array.from(vendors).sort(),
     };
-  }, [items, customBrands, customCategories]);
+  }, [
+    items,
+    customBrands,
+    customCategories,
+    customDesigners,
+    customPurchasers,
+    customMarketing,
+  ]);
 
   const usageCounts = useMemo(() => {
     const brandMap = new Map<string, number>();
     const categoryMap = new Map<string, number>();
+    const designerMap = new Map<string, number>();
+    const purchaserMap = new Map<string, number>();
+    const marketingMap = new Map<string, number>();
+
     items.forEach((item) => {
       if (item.brand) {
         brandMap.set(item.brand, (brandMap.get(item.brand) || 0) + 1);
@@ -191,8 +221,14 @@ export const NpdUpdateFormPage: React.FC<NpdUpdateFormPageProps> = ({
           (categoryMap.get(item.category) || 0) + 1
         );
       }
+      const d = item.designer?.trim();
+      if (d) designerMap.set(d, (designerMap.get(d) || 0) + 1);
+      const p = item.purchaser?.trim();
+      if (p) purchaserMap.set(p, (purchaserMap.get(p) || 0) + 1);
+      const m = item.marketing?.trim();
+      if (m) marketingMap.set(m, (marketingMap.get(m) || 0) + 1);
     });
-    return { brandMap, categoryMap };
+    return { brandMap, categoryMap, designerMap, purchaserMap, marketingMap };
   }, [items]);
 
   const incompleteCount = useMemo(
@@ -302,6 +338,8 @@ export const NpdUpdateFormPage: React.FC<NpdUpdateFormPageProps> = ({
     setNewBrandInput('');
     setAddingCategory(false);
     setNewCategoryInput('');
+    setAddingPersonField(null);
+    setNewPersonInput('');
     setIsModalOpen(true);
   };
 
@@ -316,6 +354,8 @@ export const NpdUpdateFormPage: React.FC<NpdUpdateFormPageProps> = ({
     setNewBrandInput('');
     setAddingCategory(false);
     setNewCategoryInput('');
+    setAddingPersonField(null);
+    setNewPersonInput('');
     setIsModalOpen(true);
   };
 
@@ -341,6 +381,16 @@ export const NpdUpdateFormPage: React.FC<NpdUpdateFormPageProps> = ({
     updateField('category', trimmed);
     setNewCategoryInput('');
     setAddingCategory(false);
+  };
+
+  const handleConfirmInlinePerson = () => {
+    if (!addingPersonField) return;
+    const trimmed = newPersonInput.trim();
+    if (!trimmed) return;
+    onAddPerson(addingPersonField, trimmed);
+    updateField(addingPersonField, trimmed);
+    setNewPersonInput('');
+    setAddingPersonField(null);
   };
 
   const buildCleanedDraft = (): NpdItem => ({
@@ -371,6 +421,9 @@ export const NpdUpdateFormPage: React.FC<NpdUpdateFormPageProps> = ({
 
     if (cleaned.brand) onAddBrand(cleaned.brand);
     if (cleaned.category) onAddCategory(cleaned.category);
+    if (cleaned.designer) onAddPerson('designer', cleaned.designer);
+    if (cleaned.purchaser) onAddPerson('purchaser', cleaned.purchaser);
+    if (cleaned.marketing) onAddPerson('marketing', cleaned.marketing);
 
     onSaveItem(cleaned, isNewMode);
 
@@ -471,7 +524,7 @@ export const NpdUpdateFormPage: React.FC<NpdUpdateFormPageProps> = ({
               className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50"
             >
               <Tags className="h-3.5 w-3.5 text-indigo-600" />
-              จัดการแบรนด์ / หมวดสินค้า
+              จัดการแบรนด์ / หมวด / รายชื่อทีม
             </button>
             {connection && hasGoogleToken && (
               <button
@@ -1089,64 +1142,95 @@ export const NpdUpdateFormPage: React.FC<NpdUpdateFormPageProps> = ({
                     3. ทีมผู้รับผิดชอบและผู้ผลิต (Team & Vendor)
                   </h4>
 
-                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-                    <div>
-                      <label className="mb-1.5 block text-xs font-medium text-slate-700">
-                        ดีไซเนอร์ (Designer)
-                      </label>
-                      <input
-                        type="text"
-                        list="popup-designer-list"
-                        value={draft.designer}
-                        onChange={(e) => updateField('designer', e.target.value)}
-                        className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
-                      />
-                      <datalist id="popup-designer-list">
-                        {suggestions.designers.map((d) => (
-                          <option key={d} value={d} />
-                        ))}
-                      </datalist>
-                    </div>
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                    {(
+                      [
+                        { key: 'designer', label: 'ดีไซเนอร์ (Designer)' },
+                        { key: 'purchaser', label: 'จัดซื้อ (Purchaser)' },
+                        { key: 'marketing', label: 'การตลาด (Marketing)' },
+                      ] as const
+                    ).map(({ key, label }) => {
+                      const isAddingThis = addingPersonField === key;
+                      const options = Array.from(
+                        new Set([
+                          ...suggestions[key],
+                          ...(draft[key]?.trim() ? [draft[key].trim()] : []),
+                        ])
+                      ).sort((a, b) => a.localeCompare(b));
 
-                    <div>
-                      <label className="mb-1.5 block text-xs font-medium text-slate-700">
-                        จัดซื้อ (Purchaser)
-                      </label>
-                      <input
-                        type="text"
-                        list="popup-purchaser-list"
-                        value={draft.purchaser}
-                        onChange={(e) =>
-                          updateField('purchaser', e.target.value)
-                        }
-                        className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
-                      />
-                      <datalist id="popup-purchaser-list">
-                        {suggestions.purchasers.map((p) => (
-                          <option key={p} value={p} />
-                        ))}
-                      </datalist>
-                    </div>
-
-                    <div>
-                      <label className="mb-1.5 block text-xs font-medium text-slate-700">
-                        การตลาด (Marketing)
-                      </label>
-                      <input
-                        type="text"
-                        list="popup-marketing-list"
-                        value={draft.marketing}
-                        onChange={(e) =>
-                          updateField('marketing', e.target.value)
-                        }
-                        className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
-                      />
-                      <datalist id="popup-marketing-list">
-                        {suggestions.marketing.map((m) => (
-                          <option key={m} value={m} />
-                        ))}
-                      </datalist>
-                    </div>
+                      return (
+                        <div key={key}>
+                          <div className="mb-1.5 flex items-center justify-between gap-1">
+                            <label className="block text-xs font-medium text-slate-700">
+                              {label}
+                            </label>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setAddingPersonField(isAddingThis ? null : key);
+                                setNewPersonInput('');
+                              }}
+                              className="inline-flex items-center gap-0.5 whitespace-nowrap text-[11px] font-medium text-blue-700 hover:text-blue-800"
+                            >
+                              <Plus className="h-3 w-3" />
+                              เพิ่มชื่อ
+                            </button>
+                          </div>
+                          {isAddingThis ? (
+                            <div className="flex items-center gap-1">
+                              <input
+                                type="text"
+                                autoFocus
+                                value={newPersonInput}
+                                onChange={(e) =>
+                                  setNewPersonInput(e.target.value)
+                                }
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') {
+                                    e.preventDefault();
+                                    handleConfirmInlinePerson();
+                                  } else if (e.key === 'Escape') {
+                                    e.stopPropagation();
+                                    setAddingPersonField(null);
+                                  }
+                                }}
+                                placeholder="ระบุชื่อผู้รับผิดชอบใหม่"
+                                className="min-w-0 flex-1 rounded-md border border-blue-500 px-2.5 py-2 text-xs text-slate-900 focus:outline-none"
+                              />
+                              <button
+                                type="button"
+                                onClick={handleConfirmInlinePerson}
+                                className="shrink-0 rounded-md bg-blue-700 p-2 text-white hover:bg-blue-800"
+                                title="ยืนยันเพิ่มชื่อ"
+                              >
+                                <Check className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setAddingPersonField(null)}
+                                className="shrink-0 rounded-md border border-slate-300 bg-white p-2 text-slate-500 hover:bg-slate-50"
+                                title="ยกเลิก"
+                              >
+                                <X className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          ) : (
+                            <select
+                              value={draft[key]}
+                              onChange={(e) => updateField(key, e.target.value)}
+                              className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                            >
+                              <option value="">-- ไม่ระบุ --</option>
+                              {options.map((person) => (
+                                <option key={person} value={person}>
+                                  {person}
+                                </option>
+                              ))}
+                            </select>
+                          )}
+                        </div>
+                      );
+                    })}
 
                     <div>
                       <label className="mb-1.5 block text-xs font-medium text-slate-700">
@@ -1300,30 +1384,30 @@ export const NpdUpdateFormPage: React.FC<NpdUpdateFormPageProps> = ({
             if (e.target === e.currentTarget) setIsManagerOpen(false);
           }}
         >
-          <div className="flex max-h-[88dvh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xl">
+          <div className="flex max-h-[88dvh] w-full max-w-4xl flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xl">
             <div className="flex items-center justify-between gap-3 border-b border-slate-200 px-5 py-4 sm:px-6">
               <div>
                 <h3
                   id="brand-category-manager-title"
                   className="text-base font-semibold text-slate-900"
                 >
-                  จัดการแบรนด์และหมวดหมู่สินค้า
+                  จัดการแบรนด์ หมวดหมู่ และรายชื่อทีม
                 </h3>
                 <p className="mt-0.5 text-xs text-slate-500">
-                  เพิ่มชื่อแบรนด์และหมวดสินค้าใหม่ไว้ใช้งานทันทีในหน้ากรอกและตัวกรอง
+                  เพิ่มชื่อแบรนด์ หมวดสินค้า และรายชื่อผู้รับผิดชอบไว้ใช้งานทันทีในตัวเลือกและตัวกรอง
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setIsManagerOpen(false)}
                 className="shrink-0 rounded-md p-1.5 text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-600"
-                aria-label="ปิดหน้าต่างจัดการแบรนด์และหมวดหมู่"
+                aria-label="ปิดหน้าต่างจัดการข้อมูลตัวเลือก"
               >
                 <X className="h-5 w-5" />
               </button>
             </div>
 
-            <div className="grid flex-1 grid-cols-1 divide-y divide-slate-200 overflow-y-auto sm:grid-cols-2 sm:divide-x sm:divide-y-0">
+            <div className="grid flex-1 grid-cols-1 divide-y divide-slate-200 overflow-y-auto md:grid-cols-3 md:divide-x md:divide-y-0">
               {/* Brands Column */}
               <div className="space-y-4 p-5">
                 <div>
@@ -1460,6 +1544,146 @@ export const NpdUpdateFormPage: React.FC<NpdUpdateFormPageProps> = ({
                             className="shrink-0 rounded p-1 text-slate-400 transition-colors hover:bg-red-50 hover:text-red-600"
                             title={`ลบหมวด ${category}`}
                             aria-label={`ลบหมวด ${category}`}
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+
+              {/* Team Members Column (Separated by Role) */}
+              <div className="space-y-4 p-5">
+                <div>
+                  <h4 className="text-xs font-semibold text-slate-900">
+                    รายชื่อทีมงานแยกตามหมวด
+                  </h4>
+                  <p className="mt-0.5 text-[11px] text-slate-500">
+                    แยกเฉพาะชื่อของดีไซเนอร์ จัดซื้อ และการตลาด
+                  </p>
+                </div>
+
+                <div
+                  role="tablist"
+                  aria-label="เลือกหมวดรายชื่อทีม"
+                  className="grid grid-cols-3 gap-1 rounded-lg bg-slate-100 p-1"
+                >
+                  {(
+                    [
+                      {
+                        role: 'designer',
+                        label: 'ดีไซเนอร์',
+                        count: suggestions.designer.length,
+                      },
+                      {
+                        role: 'purchaser',
+                        label: 'จัดซื้อ',
+                        count: suggestions.purchaser.length,
+                      },
+                      {
+                        role: 'marketing',
+                        label: 'การตลาด',
+                        count: suggestions.marketing.length,
+                      },
+                    ] as const
+                  ).map((tab) => {
+                    const active = managerPersonRole === tab.role;
+                    return (
+                      <button
+                        key={tab.role}
+                        type="button"
+                        role="tab"
+                        aria-selected={active}
+                        onClick={() => {
+                          setManagerPersonRole(tab.role);
+                          setManagerPersonInput('');
+                        }}
+                        className={`whitespace-nowrap rounded-md px-2 py-1.5 text-[11px] font-medium transition-colors ${
+                          active
+                            ? 'bg-white text-blue-800 shadow-xs'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        {tab.label} ({tab.count})
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const trimmed = managerPersonInput.trim();
+                    if (!trimmed) return;
+                    onAddPerson(managerPersonRole, trimmed);
+                    setManagerPersonInput('');
+                  }}
+                  className="flex items-center gap-2"
+                >
+                  <input
+                    type="text"
+                    value={managerPersonInput}
+                    onChange={(e) => setManagerPersonInput(e.target.value)}
+                    placeholder={
+                      managerPersonRole === 'designer'
+                        ? 'เพิ่มชื่อดีไซเนอร์ใหม่'
+                        : managerPersonRole === 'purchaser'
+                          ? 'เพิ่มชื่อจัดซื้อใหม่'
+                          : 'เพิ่มชื่อการตลาดใหม่'
+                    }
+                    className="min-w-0 flex-1 rounded-md border border-slate-300 px-3 py-2 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+                  />
+                  <button
+                    type="submit"
+                    className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md bg-blue-700 px-3 py-2 text-xs font-semibold text-white hover:bg-blue-800"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    เพิ่ม
+                  </button>
+                </form>
+
+                <ul className="divide-y divide-slate-100 rounded-md border border-slate-200">
+                  {suggestions[managerPersonRole].map((person) => {
+                    const roleUsageMap =
+                      managerPersonRole === 'designer'
+                        ? usageCounts.designerMap
+                        : managerPersonRole === 'purchaser'
+                          ? usageCounts.purchaserMap
+                          : usageCounts.marketingMap;
+                    const customRoleList =
+                      managerPersonRole === 'designer'
+                        ? customDesigners
+                        : managerPersonRole === 'purchaser'
+                          ? customPurchasers
+                          : customMarketing;
+                    const count = roleUsageMap.get(person) || 0;
+                    const isCustomSaved = customRoleList.includes(person);
+                    return (
+                      <li
+                        key={`${managerPersonRole}-${person}`}
+                        className="flex items-center justify-between gap-2 px-3 py-2 text-xs"
+                      >
+                        <div className="min-w-0">
+                          <div className="truncate font-medium text-slate-900">
+                            {person}
+                          </div>
+                          <div className="font-mono text-[11px] text-slate-500 tabular-nums">
+                            {count > 0
+                              ? `ใช้ใน ${count} รายการ`
+                              : 'พร้อมใช้งาน'}
+                          </div>
+                        </div>
+                        {isCustomSaved && count === 0 && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onRemovePerson(managerPersonRole, person)
+                            }
+                            className="shrink-0 rounded p-1 text-slate-400 transition-colors hover:bg-red-50 hover:text-red-600"
+                            title={`ลบรายชื่อ ${person}`}
+                            aria-label={`ลบรายชื่อ ${person}`}
                           >
                             <Trash2 className="h-3.5 w-3.5" />
                           </button>

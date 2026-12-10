@@ -19,6 +19,7 @@ import {
   ActiveView,
   NpdItem,
   NpdStatus,
+  PersonRole,
   SheetConnection,
 } from './types/npd';
 import {
@@ -58,14 +59,21 @@ import {
   ConfirmationDialog,
 } from './components/ConfirmationDialog';
 import { GoogleSignInButton } from './components/GoogleSignInButton';
+import npdAppIcon from './assets/images/npd_app_icon_1796873368345.jpg';
 
 const ITEMS_STORAGE_KEY = 'npd_2027_items_v1';
 const CONNECTION_STORAGE_KEY = 'npd_2027_sheet_conn_v1';
 const BRANDS_STORAGE_KEY = 'npd_2027_brands_v1';
 const CATEGORIES_STORAGE_KEY = 'npd_2027_categories_v1';
+const DESIGNERS_STORAGE_KEY = 'npd_2027_designers_v1';
+const PURCHASERS_STORAGE_KEY = 'npd_2027_purchasers_v1';
+const MARKETING_STORAGE_KEY = 'npd_2027_marketing_v1';
 
 const DEFAULT_BRANDS = ['SAKURA', 'I-PAINT'];
 const DEFAULT_CATEGORIES = ['ART'];
+const DEFAULT_DESIGNERS = ['Bo'];
+const DEFAULT_PURCHASERS = ['Dew', 'Faii'];
+const DEFAULT_MARKETING = ['Terdkwan'];
 
 interface NoticeState {
   type: 'success' | 'error';
@@ -132,6 +140,51 @@ export default function App() {
     return DEFAULT_CATEGORIES;
   });
 
+  const [customDesigners, setCustomDesigners] = useState<string[]>(() => {
+    try {
+      const saved = localStorage.getItem(DESIGNERS_STORAGE_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) {
+          return parsed.filter((x): x is string => typeof x === 'string' && x.trim().length > 0);
+        }
+      }
+    } catch {
+      // ignore invalid storage
+    }
+    return DEFAULT_DESIGNERS;
+  });
+
+  const [customPurchasers, setCustomPurchasers] = useState<string[]>(() => {
+    try {
+      const saved = localStorage.getItem(PURCHASERS_STORAGE_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) {
+          return parsed.filter((x): x is string => typeof x === 'string' && x.trim().length > 0);
+        }
+      }
+    } catch {
+      // ignore invalid storage
+    }
+    return DEFAULT_PURCHASERS;
+  });
+
+  const [customMarketing, setCustomMarketing] = useState<string[]>(() => {
+    try {
+      const saved = localStorage.getItem(MARKETING_STORAGE_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) {
+          return parsed.filter((x): x is string => typeof x === 'string' && x.trim().length > 0);
+        }
+      }
+    } catch {
+      // ignore invalid storage
+    }
+    return DEFAULT_MARKETING;
+  });
+
   const [activeView, setActiveView] = useState<ActiveView>('table');
   const [metricFilter, setMetricFilter] = useState<MetricFilterKey>('all');
   const [brandFilter, setBrandFilter] = useState<string>('ALL');
@@ -195,6 +248,39 @@ export default function App() {
       // ignore quota errors
     }
   }, [customCategories]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        DESIGNERS_STORAGE_KEY,
+        JSON.stringify(customDesigners)
+      );
+    } catch {
+      // ignore quota errors
+    }
+  }, [customDesigners]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        PURCHASERS_STORAGE_KEY,
+        JSON.stringify(customPurchasers)
+      );
+    } catch {
+      // ignore quota errors
+    }
+  }, [customPurchasers]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        MARKETING_STORAGE_KEY,
+        JSON.stringify(customMarketing)
+      );
+    } catch {
+      // ignore quota errors
+    }
+  }, [customMarketing]);
 
   useEffect(() => {
     const unsubscribe = initAuth(
@@ -370,6 +456,30 @@ export default function App() {
     return Array.from(set).sort();
   }, [customCategories, items]);
 
+  const allDesigners = useMemo(() => {
+    const set = new Set<string>(customDesigners);
+    items.forEach((item) => {
+      if (item.designer?.trim()) set.add(item.designer.trim());
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [customDesigners, items]);
+
+  const allPurchasers = useMemo(() => {
+    const set = new Set<string>(customPurchasers);
+    items.forEach((item) => {
+      if (item.purchaser?.trim()) set.add(item.purchaser.trim());
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [customPurchasers, items]);
+
+  const allMarketing = useMemo(() => {
+    const set = new Set<string>(customMarketing);
+    items.forEach((item) => {
+      if (item.marketing?.trim()) set.add(item.marketing.trim());
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [customMarketing, items]);
+
   const handleAddBrand = (rawBrand: string) => {
     const trimmed = rawBrand.trim();
     if (!trimmed) return;
@@ -395,6 +505,34 @@ export default function App() {
 
   const handleRemoveCategory = (category: string) => {
     setCustomCategories((prev) => prev.filter((c) => c !== category));
+  };
+
+  const handleAddPerson = (role: PersonRole, rawName: string) => {
+    const trimmed = rawName.trim();
+    if (!trimmed) return;
+    if (role === 'designer') {
+      setCustomDesigners((prev) =>
+        prev.includes(trimmed) ? prev : [...prev, trimmed]
+      );
+    } else if (role === 'purchaser') {
+      setCustomPurchasers((prev) =>
+        prev.includes(trimmed) ? prev : [...prev, trimmed]
+      );
+    } else {
+      setCustomMarketing((prev) =>
+        prev.includes(trimmed) ? prev : [...prev, trimmed]
+      );
+    }
+  };
+
+  const handleRemovePerson = (role: PersonRole, name: string) => {
+    if (role === 'designer') {
+      setCustomDesigners((prev) => prev.filter((p) => p !== name));
+    } else if (role === 'purchaser') {
+      setCustomPurchasers((prev) => prev.filter((p) => p !== name));
+    } else {
+      setCustomMarketing((prev) => prev.filter((p) => p !== name));
+    }
   };
 
   const brandCounts = useMemo(() => {
@@ -1234,12 +1372,22 @@ export default function App() {
     <div className="flex h-dvh flex-col overflow-hidden bg-[#F6F8FB] text-slate-900 lg:flex-row">
       {/* Desktop Sidebar */}
       <aside className="hidden w-64 shrink-0 flex-col border-r border-slate-200 bg-white lg:flex">
-        <div className="border-b border-slate-200 px-5 py-4">
-          <div className="text-sm font-bold tracking-tight text-slate-900">
-            NPD Tracker 2027
+        <div className="flex items-center gap-3 border-b border-slate-200 px-4 py-3.5">
+          <div className="h-9 w-9 shrink-0 overflow-hidden rounded-lg bg-[#172554] shadow-xs">
+            <img
+              src={npdAppIcon}
+              alt="NPD Tracker 2027"
+              referrerPolicy="no-referrer"
+              className="h-full w-full scale-[1.64] object-cover"
+            />
           </div>
-          <div className="mt-0.5 text-[11px] text-slate-500">
-            New Product Planning System
+          <div className="min-w-0">
+            <div className="truncate text-sm font-bold tracking-tight text-slate-900">
+              NPD Tracker 2027
+            </div>
+            <div className="truncate text-[11px] text-slate-500">
+              New Product Planning
+            </div>
           </div>
         </div>
 
@@ -1412,19 +1560,29 @@ export default function App() {
             onClick={() => setMobileMenuOpen(false)}
           />
           <aside className="relative z-10 flex w-72 flex-col bg-white shadow-xl">
-            <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
-              <div>
-                <div className="text-sm font-bold text-slate-900">
-                  NPD Tracker 2027
+            <div className="flex items-center justify-between gap-3 border-b border-slate-200 px-4 py-3.5">
+              <div className="flex min-w-0 items-center gap-3">
+                <div className="h-9 w-9 shrink-0 overflow-hidden rounded-lg bg-[#172554] shadow-xs">
+                  <img
+                    src={npdAppIcon}
+                    alt="NPD Tracker 2027"
+                    referrerPolicy="no-referrer"
+                    className="h-full w-full scale-[1.64] object-cover"
+                  />
                 </div>
-                <div className="text-[11px] text-slate-500">
-                  New Product Planning
+                <div className="min-w-0">
+                  <div className="truncate text-sm font-bold text-slate-900">
+                    NPD Tracker 2027
+                  </div>
+                  <div className="truncate text-[11px] text-slate-500">
+                    New Product Planning
+                  </div>
                 </div>
               </div>
               <button
                 type="button"
                 onClick={() => setMobileMenuOpen(false)}
-                className="rounded p-1 text-slate-500 hover:bg-slate-100"
+                className="shrink-0 rounded p-1 text-slate-500 hover:bg-slate-100"
                 aria-label="ปิดเมนู"
               >
                 <X className="h-5 w-5" />
@@ -1713,6 +1871,7 @@ export default function App() {
               <NpdMasterTable
                 items={items}
                 availableBrands={allBrands}
+                availablePurchasers={allPurchasers}
                 metricFilter={metricFilter}
                 brandFilter={brandFilter}
                 onBrandFilterChange={setBrandFilter}
@@ -1733,10 +1892,15 @@ export default function App() {
               isSyncing={isSyncing}
               customBrands={customBrands}
               customCategories={customCategories}
+              customDesigners={customDesigners}
+              customPurchasers={customPurchasers}
+              customMarketing={customMarketing}
               onAddBrand={handleAddBrand}
               onAddCategory={handleAddCategory}
+              onAddPerson={handleAddPerson}
               onRemoveBrand={handleRemoveBrand}
               onRemoveCategory={handleRemoveCategory}
+              onRemovePerson={handleRemovePerson}
               onEditingModalChange={setIsUpdateModalOpen}
               onSaveItem={handleSaveFromUpdatePage}
               onRequestDeleteItem={handleRequestDeleteItem}
@@ -1853,8 +2017,12 @@ export default function App() {
         isNew={isCreatingNew}
         availableBrands={allBrands}
         availableCategories={allCategories}
+        availableDesigners={allDesigners}
+        availablePurchasers={allPurchasers}
+        availableMarketing={allMarketing}
         onAddBrand={handleAddBrand}
         onAddCategory={handleAddCategory}
+        onAddPerson={handleAddPerson}
         onClose={() => {
           setDrawerItem(null);
           setIsCreatingNew(false);
