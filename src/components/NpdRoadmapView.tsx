@@ -32,7 +32,21 @@ function getStatusToneText(status: NpdStatus): string {
       return 'text-amber-700';
     case 'Not started (ยังไม่เริ่ม)':
     default:
-      return 'text-slate-500';
+      return 'text-slate-600';
+  }
+}
+
+function getStatusCardClasses(status: NpdStatus): string {
+  switch (status) {
+    case 'Completed (เสร็จสิ้น)':
+      return 'border-emerald-200 bg-emerald-50/50 hover:border-emerald-300 hover:bg-emerald-50';
+    case 'In Progress (กำลังดำเนินการ)':
+      return 'border-blue-200 bg-blue-50/45 hover:border-blue-300 hover:bg-blue-50/80';
+    case 'Pending (รอดำเนินการ)':
+      return 'border-amber-200 bg-amber-50/45 hover:border-amber-300 hover:bg-amber-50/80';
+    case 'Not started (ยังไม่เริ่ม)':
+    default:
+      return 'border-slate-200 bg-slate-50/75 hover:border-slate-300 hover:bg-slate-100/70';
   }
 }
 
@@ -74,8 +88,8 @@ export const NpdRoadmapView: React.FC<NpdRoadmapViewProps> = ({
 
   return (
     <div className="space-y-6">
-      <div className="rounded-lg border border-slate-200 bg-white">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-5 py-3.5">
+      <div className="overflow-hidden rounded-xl border border-slate-200/90 bg-white">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-slate-50/70 px-5 py-3.5">
           <div>
             <h2 className="text-sm font-semibold text-slate-900">
               แผนการเปิดตัวสินค้ารายเดือน (2027 Launch Roadmap)
@@ -86,11 +100,11 @@ export const NpdRoadmapView: React.FC<NpdRoadmapViewProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-3">
-            <div className="flex items-center gap-1 rounded-md bg-slate-100 p-1">
+            <div className="flex flex-wrap items-center gap-1 rounded-lg bg-slate-100 p-1">
               <button
                 type="button"
                 onClick={() => setBrandFilter('ALL')}
-                className={`whitespace-nowrap rounded px-2.5 py-1 text-xs font-medium transition-colors ${
+                className={`whitespace-nowrap rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
                   brandFilter === 'ALL'
                     ? 'bg-white text-slate-900 shadow-xs'
                     : 'text-slate-600 hover:text-slate-900'
@@ -103,7 +117,7 @@ export const NpdRoadmapView: React.FC<NpdRoadmapViewProps> = ({
                   key={b}
                   type="button"
                   onClick={() => setBrandFilter(b)}
-                  className={`whitespace-nowrap rounded px-2.5 py-1 text-xs font-medium transition-colors ${
+                  className={`whitespace-nowrap rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
                     brandFilter === b
                       ? 'bg-white text-slate-900 shadow-xs'
                       : 'text-slate-600 hover:text-slate-900'
@@ -114,7 +128,7 @@ export const NpdRoadmapView: React.FC<NpdRoadmapViewProps> = ({
               ))}
             </div>
 
-            <span className="font-mono text-xs text-slate-600 tabular-nums">
+            <span className="font-mono text-xs font-medium text-emerald-700 tabular-nums">
               กำหนดขายแล้ว {filteredItems.length - grouped.unscheduled.length}{' '}
               / {filteredItems.length} รายการ
             </span>
@@ -124,26 +138,37 @@ export const NpdRoadmapView: React.FC<NpdRoadmapViewProps> = ({
         <div className="grid grid-cols-1 divide-y divide-slate-200 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 xl:divide-x">
           {MONTHS_2027.map((month) => {
             const monthItems = grouped.byMonth[month.key] || [];
+            const hasItems = monthItems.length > 0;
             return (
               <div
                 key={month.key}
-                className="flex min-h-[168px] flex-col p-4"
+                className={`flex min-h-[168px] flex-col p-4 ${
+                  hasItems ? 'bg-white' : 'bg-slate-50/45'
+                }`}
               >
                 <div className="mb-3 flex items-baseline justify-between border-b border-slate-100 pb-2">
                   <div>
-                    <span className="font-mono text-xs font-semibold text-slate-900">
+                    <span
+                      className={`font-mono text-xs font-semibold ${
+                        hasItems ? 'text-slate-900' : 'text-slate-500'
+                      }`}
+                    >
                       {month.key}
                     </span>
                     <span className="ml-2 text-xs text-slate-500">
                       {month.label}
                     </span>
                   </div>
-                  <span className="font-mono text-xs font-medium text-slate-500 tabular-nums">
+                  <span
+                    className={`font-mono text-xs font-semibold tabular-nums ${
+                      hasItems ? 'text-blue-700' : 'text-slate-300'
+                    }`}
+                  >
                     {monthItems.length}
                   </span>
                 </div>
 
-                {monthItems.length === 0 ? (
+                {!hasItems ? (
                   <div className="flex flex-1 items-center justify-center text-xs text-slate-300">
                     ไม่มีรายการเปิดตัว
                   </div>
@@ -154,17 +179,23 @@ export const NpdRoadmapView: React.FC<NpdRoadmapViewProps> = ({
                         key={item.id}
                         type="button"
                         onClick={() => onSelectItem(item)}
-                        className="w-full rounded-md border border-slate-200 bg-slate-50/70 p-2.5 text-left transition-colors hover:border-blue-300 hover:bg-blue-50/40"
+                        className={`w-full rounded-lg border p-2.5 text-left transition-colors ${getStatusCardClasses(
+                          item.status
+                        )}`}
                       >
                         <div className="text-xs font-semibold text-slate-900">
                           {item.description}
                         </div>
                         <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500">
-                          <span>{item.brand || 'ไม่ระบุแบรนด์'}</span>
+                          <span className="font-medium text-slate-700">
+                            {item.brand || 'ไม่ระบุแบรนด์'}
+                          </span>
                           {item.itemCode && (
                             <>
                               <span aria-hidden="true">·</span>
-                              <span className="font-mono">{item.itemCode}</span>
+                              <span className="font-mono font-medium text-indigo-800">
+                                {item.itemCode}
+                              </span>
                             </>
                           )}
                           {item.purchaser && (
@@ -175,7 +206,7 @@ export const NpdRoadmapView: React.FC<NpdRoadmapViewProps> = ({
                           )}
                         </div>
                         <div
-                          className={`mt-1 text-[11px] font-medium ${getStatusToneText(
+                          className={`mt-1 text-[11px] font-semibold ${getStatusToneText(
                             item.status
                           )}`}
                         >
@@ -198,8 +229,8 @@ export const NpdRoadmapView: React.FC<NpdRoadmapViewProps> = ({
       </div>
 
       {/* Unscheduled Section */}
-      <div className="rounded-lg border border-slate-200 bg-white">
-        <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5">
+      <div className="overflow-hidden rounded-xl border border-slate-200/90 bg-white">
+        <div className="flex items-center justify-between border-b border-slate-200 bg-amber-50/45 px-5 py-3.5">
           <div>
             <h3 className="text-sm font-semibold text-slate-900">
               รายการที่ยังไม่ระบุเดือนเปิดตัว (Unscheduled)
@@ -208,13 +239,13 @@ export const NpdRoadmapView: React.FC<NpdRoadmapViewProps> = ({
               สินค้าที่รอวางกำหนดการ Target Launch ในปี 2027
             </p>
           </div>
-          <span className="font-mono text-xs font-semibold text-slate-600 tabular-nums">
+          <span className="font-mono text-xs font-semibold text-amber-800 tabular-nums">
             {grouped.unscheduled.length} รายการ
           </span>
         </div>
 
         {grouped.unscheduled.length === 0 ? (
-          <div className="px-5 py-8 text-center text-xs text-slate-500">
+          <div className="px-5 py-8 text-center text-xs text-emerald-700">
             ทุกรายการมีกำหนดเดือนเปิดตัวครบถ้วนแล้ว
           </div>
         ) : (
@@ -224,10 +255,13 @@ export const NpdRoadmapView: React.FC<NpdRoadmapViewProps> = ({
                 key={item.id}
                 type="button"
                 onClick={() => onSelectItem(item)}
-                className="flex flex-col justify-between p-4 text-left transition-colors hover:bg-slate-50"
+                className="flex flex-col justify-between p-4 text-left transition-colors hover:bg-blue-50/40"
               >
                 <div>
                   <div className="text-xs font-semibold text-slate-900">
+                    <span className="mr-1.5 font-mono text-slate-400 tabular-nums">
+                      {String(item.seq).padStart(2, '0')}
+                    </span>
                     {item.description}
                   </div>
                   {item.concept && (
@@ -237,15 +271,19 @@ export const NpdRoadmapView: React.FC<NpdRoadmapViewProps> = ({
                   )}
                 </div>
                 <div className="mt-3 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500">
-                  <span>{item.brand}</span>
+                  <span className="font-medium text-slate-700">
+                    {item.brand || 'ไม่ระบุแบรนด์'}
+                  </span>
                   <span aria-hidden="true">·</span>
                   <span>{item.type}</span>
                   <span aria-hidden="true">·</span>
-                  <span className={getStatusToneText(item.status)}>
+                  <span className={`font-medium ${getStatusToneText(item.status)}`}>
                     {item.status}
                   </span>
                   <span aria-hidden="true">·</span>
-                  <span className="text-blue-700">คลิกเพื่อกำหนดเดือน</span>
+                  <span className="font-medium text-blue-700">
+                    คลิกเพื่อกำหนดเดือน
+                  </span>
                 </div>
               </button>
             ))}

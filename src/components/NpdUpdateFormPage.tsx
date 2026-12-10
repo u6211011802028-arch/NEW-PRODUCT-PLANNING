@@ -46,6 +46,40 @@ function getMissingFields(item: NpdItem): string[] {
   return missing;
 }
 
+function getStatusToneText(status: NpdStatus): string {
+  switch (status) {
+    case 'Completed (เสร็จสิ้น)':
+      return 'text-emerald-700';
+    case 'In Progress (กำลังดำเนินการ)':
+      return 'text-blue-700';
+    case 'Pending (รอดำเนินการ)':
+      return 'text-amber-700';
+    case 'Not started (ยังไม่เริ่ม)':
+    default:
+      return 'text-slate-600';
+  }
+}
+
+function getStatusOptionButtonClasses(
+  status: NpdStatus,
+  active: boolean
+): string {
+  if (!active) {
+    return 'border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50';
+  }
+  switch (status) {
+    case 'Completed (เสร็จสิ้น)':
+      return 'border-emerald-500 bg-emerald-50 text-emerald-900 ring-1 ring-inset ring-emerald-500/30';
+    case 'In Progress (กำลังดำเนินการ)':
+      return 'border-blue-600 bg-blue-50 text-blue-900 ring-1 ring-inset ring-blue-600/30';
+    case 'Pending (รอดำเนินการ)':
+      return 'border-amber-500 bg-amber-50 text-amber-900 ring-1 ring-inset ring-amber-500/30';
+    case 'Not started (ยังไม่เริ่ม)':
+    default:
+      return 'border-slate-500 bg-slate-100 text-slate-900 ring-1 ring-inset ring-slate-500/25';
+  }
+}
+
 export const NpdUpdateFormPage: React.FC<NpdUpdateFormPageProps> = ({
   items,
   initialSelectedId,
@@ -66,6 +100,7 @@ export const NpdUpdateFormPage: React.FC<NpdUpdateFormPageProps> = ({
 }) => {
   const [queueSearch, setQueueSearch] = useState('');
   const [queueFilter, setQueueFilter] = useState<QueueFilter>('all');
+  const [brandFilter, setBrandFilter] = useState<string>('ALL');
 
   const [isModalOpen, setIsModalOpen] = useState<boolean>(false);
   const [isManagerOpen, setIsManagerOpen] = useState<boolean>(false);
@@ -168,6 +203,9 @@ export const NpdUpdateFormPage: React.FC<NpdUpdateFormPageProps> = ({
   const filteredItems = useMemo(() => {
     const q = queueSearch.trim().toLowerCase();
     return items.filter((item) => {
+      if (brandFilter !== 'ALL' && item.brand !== brandFilter) {
+        return false;
+      }
       if (queueFilter === 'incomplete' && getMissingFields(item).length === 0) {
         return false;
       }
@@ -186,6 +224,7 @@ export const NpdUpdateFormPage: React.FC<NpdUpdateFormPageProps> = ({
           item.itemCode,
           item.description,
           item.brand,
+          item.category,
           item.vendor,
           item.purchaser,
           item.concept,
@@ -196,7 +235,7 @@ export const NpdUpdateFormPage: React.FC<NpdUpdateFormPageProps> = ({
       }
       return true;
     });
-  }, [items, queueFilter, queueSearch]);
+  }, [items, brandFilter, queueFilter, queueSearch]);
 
   const originalItem = useMemo(
     () => (isNewMode ? null : items.find((i) => i.id === selectedId) || null),
@@ -406,7 +445,7 @@ export const NpdUpdateFormPage: React.FC<NpdUpdateFormPageProps> = ({
   return (
     <div className="space-y-4">
       {/* Header & Filter Bar */}
-      <div className="rounded-lg border border-slate-200 bg-white p-4 sm:p-5">
+      <div className="rounded-xl border border-slate-200/90 bg-white p-4 sm:p-5">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <h2 className="text-base font-semibold text-slate-900">
@@ -414,11 +453,11 @@ export const NpdUpdateFormPage: React.FC<NpdUpdateFormPageProps> = ({
             </h2>
             <p className="mt-0.5 text-xs text-slate-500">
               คลิกที่รายการใดก็ได้เพื่อเปิดหน้าต่างอัปเดตข้อมูล · ทั้งหมด{' '}
-              <span className="font-mono font-medium text-slate-700 tabular-nums">
+              <span className="font-mono font-semibold text-slate-800 tabular-nums">
                 {items.length}
               </span>{' '}
               รายการ (รอเติมข้อมูล{' '}
-              <span className="font-mono font-medium text-amber-700 tabular-nums">
+              <span className="font-mono font-semibold text-amber-700 tabular-nums">
                 {incompleteCount}
               </span>{' '}
               รายการ)
@@ -429,9 +468,9 @@ export const NpdUpdateFormPage: React.FC<NpdUpdateFormPageProps> = ({
             <button
               type="button"
               onClick={() => setIsManagerOpen(true)}
-              className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-md border border-slate-300 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50"
+              className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50"
             >
-              <Tags className="h-3.5 w-3.5 text-slate-600" />
+              <Tags className="h-3.5 w-3.5 text-indigo-600" />
               จัดการแบรนด์ / หมวดสินค้า
             </button>
             {connection && hasGoogleToken && (
@@ -439,7 +478,7 @@ export const NpdUpdateFormPage: React.FC<NpdUpdateFormPageProps> = ({
                 type="button"
                 disabled={isSyncing}
                 onClick={onRequestPushToSheet}
-                className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-md border border-slate-300 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-50"
               >
                 <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-700" />
                 ซิงค์ขึ้น Google Sheets
@@ -448,7 +487,7 @@ export const NpdUpdateFormPage: React.FC<NpdUpdateFormPageProps> = ({
             <button
               type="button"
               onClick={openNewPopup}
-              className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-md bg-blue-700 px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-blue-800"
+              className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg bg-blue-700 px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-blue-800"
             >
               <Plus className="h-4 w-4" />
               เพิ่มรายการใหม่
@@ -456,36 +495,68 @@ export const NpdUpdateFormPage: React.FC<NpdUpdateFormPageProps> = ({
           </div>
         </div>
 
-        <div className="mt-4 flex flex-col gap-3 border-t border-slate-100 pt-4 sm:flex-row sm:items-center sm:justify-between">
-          <div className="relative flex-1 sm:max-w-sm">
-            <Search
-              className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400"
-              aria-hidden="true"
-            />
-            <input
-              type="text"
-              value={queueSearch}
-              onChange={(e) => setQueueSearch(e.target.value)}
-              placeholder="ค้นหาชื่อสินค้า, รหัส, แบรนด์, ผู้ผลิต..."
-              className="w-full rounded-md border border-slate-300 bg-white py-2 pl-9 pr-8 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none"
-            />
-            {queueSearch && (
+        <div className="mt-4 flex flex-col gap-3 border-t border-slate-100 pt-4 lg:flex-row lg:items-center lg:justify-between">
+          <div className="flex flex-1 flex-wrap items-center gap-2">
+            <div className="relative min-w-[210px] flex-1 sm:max-w-xs">
+              <Search
+                className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400"
+                aria-hidden="true"
+              />
+              <input
+                type="text"
+                value={queueSearch}
+                onChange={(e) => setQueueSearch(e.target.value)}
+                placeholder="ค้นหาชื่อสินค้า, รหัส, แบรนด์, ผู้ผลิต..."
+                className="w-full rounded-lg border border-slate-300 bg-white py-2 pl-9 pr-8 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none"
+              />
+              {queueSearch && (
+                <button
+                  type="button"
+                  onClick={() => setQueueSearch('')}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                  aria-label="ล้างคำค้นหา"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+
+            <select
+              aria-label="กรองตามแบรนด์"
+              value={brandFilter}
+              onChange={(e) => setBrandFilter(e.target.value)}
+              className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-700 focus:border-blue-600 focus:outline-none"
+            >
+              <option value="ALL">แบรนด์: ทั้งหมด</option>
+              {suggestions.brands.map((b) => (
+                <option key={b} value={b}>
+                  {b}
+                </option>
+              ))}
+            </select>
+
+            {(queueSearch.trim() !== '' ||
+              brandFilter !== 'ALL' ||
+              queueFilter !== 'all') && (
               <button
                 type="button"
-                onClick={() => setQueueSearch('')}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
-                aria-label="ล้างคำค้นหา"
+                onClick={() => {
+                  setQueueSearch('');
+                  setBrandFilter('ALL');
+                  setQueueFilter('all');
+                }}
+                className="whitespace-nowrap rounded-lg px-2.5 py-2 text-xs font-semibold text-blue-700 hover:bg-blue-50"
               >
-                <X className="h-3.5 w-3.5" />
+                ล้างตัวกรอง
               </button>
             )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-1 rounded-md bg-slate-100 p-1">
+          <div className="flex flex-wrap items-center gap-1 rounded-lg bg-slate-100 p-1">
             <button
               type="button"
               onClick={() => setQueueFilter('all')}
-              className={`whitespace-nowrap rounded px-3 py-1.5 text-xs font-medium transition-colors ${
+              className={`whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
                 queueFilter === 'all'
                   ? 'bg-white text-slate-900 shadow-xs'
                   : 'text-slate-600 hover:text-slate-900'
@@ -496,9 +567,9 @@ export const NpdUpdateFormPage: React.FC<NpdUpdateFormPageProps> = ({
             <button
               type="button"
               onClick={() => setQueueFilter('incomplete')}
-              className={`whitespace-nowrap rounded px-3 py-1.5 text-xs font-medium transition-colors ${
+              className={`whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
                 queueFilter === 'incomplete'
-                  ? 'bg-white text-slate-900 shadow-xs'
+                  ? 'bg-white text-amber-800 shadow-xs'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
@@ -507,7 +578,7 @@ export const NpdUpdateFormPage: React.FC<NpdUpdateFormPageProps> = ({
             <button
               type="button"
               onClick={() => setQueueFilter('notStarted')}
-              className={`whitespace-nowrap rounded px-3 py-1.5 text-xs font-medium transition-colors ${
+              className={`whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
                 queueFilter === 'notStarted'
                   ? 'bg-white text-slate-900 shadow-xs'
                   : 'text-slate-600 hover:text-slate-900'
@@ -518,9 +589,9 @@ export const NpdUpdateFormPage: React.FC<NpdUpdateFormPageProps> = ({
             <button
               type="button"
               onClick={() => setQueueFilter('pending')}
-              className={`whitespace-nowrap rounded px-3 py-1.5 text-xs font-medium transition-colors ${
+              className={`whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
                 queueFilter === 'pending'
-                  ? 'bg-white text-slate-900 shadow-xs'
+                  ? 'bg-white text-amber-800 shadow-xs'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
@@ -532,12 +603,12 @@ export const NpdUpdateFormPage: React.FC<NpdUpdateFormPageProps> = ({
 
       {/* Item Selector Grid */}
       {filteredItems.length === 0 ? (
-        <div className="rounded-lg border border-slate-200 bg-white px-6 py-16 text-center">
+        <div className="rounded-xl border border-slate-200/90 bg-white px-6 py-16 text-center">
           <p className="text-sm font-semibold text-slate-900">
             ไม่พบรายการที่ตรงกับตัวกรอง
           </p>
           <p className="mt-1 text-xs text-slate-500">
-            ลองเปลี่ยนคำค้นหา หรือกดเพิ่มรายการสินค้าใหม่
+            ลองเปลี่ยนคำค้นหา ล้างตัวกรอง หรือกดเพิ่มรายการสินค้าใหม่
           </p>
         </div>
       ) : (
@@ -549,7 +620,11 @@ export const NpdUpdateFormPage: React.FC<NpdUpdateFormPageProps> = ({
                 key={item.id}
                 type="button"
                 onClick={() => openItemPopup(item)}
-                className="group flex flex-col justify-between rounded-lg border border-slate-200 bg-white p-4 text-left transition-colors hover:border-blue-400 hover:bg-blue-50/20 focus-visible:outline-2 focus-visible:outline-blue-600"
+                className={`group flex flex-col justify-between rounded-xl border bg-white p-4 text-left transition-colors ${
+                  missing.length > 0
+                    ? 'border-slate-200 hover:border-amber-400 hover:bg-amber-50/25'
+                    : 'border-slate-200 hover:border-blue-400 hover:bg-blue-50/25'
+                }`}
               >
                 <div>
                   <div className="flex items-start justify-between gap-2">
@@ -559,14 +634,14 @@ export const NpdUpdateFormPage: React.FC<NpdUpdateFormPageProps> = ({
                       </span>
                       {item.description}
                     </div>
-                    <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-medium text-blue-700">
+                    <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-semibold text-blue-700">
                       <Edit3 className="h-3 w-3" />
                       อัปเดต
                     </span>
                   </div>
 
                   <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500">
-                    <span className="font-medium text-slate-700">
+                    <span className="font-semibold text-slate-800">
                       {item.brand || 'ไม่ระบุแบรนด์'}
                     </span>
                     <span aria-hidden="true">·</span>
@@ -574,13 +649,17 @@ export const NpdUpdateFormPage: React.FC<NpdUpdateFormPageProps> = ({
                     {item.itemCode && (
                       <>
                         <span aria-hidden="true">·</span>
-                        <span className="font-mono text-slate-700">
+                        <span className="font-mono font-semibold text-indigo-800">
                           {item.itemCode}
                         </span>
                       </>
                     )}
                     <span aria-hidden="true">·</span>
-                    <span>{item.status}</span>
+                    <span
+                      className={`font-medium ${getStatusToneText(item.status)}`}
+                    >
+                      {item.status}
+                    </span>
                   </div>
 
                   {item.concept && (
@@ -601,11 +680,11 @@ export const NpdUpdateFormPage: React.FC<NpdUpdateFormPageProps> = ({
                   </div>
                   <div className="shrink-0 font-mono tabular-nums">
                     {missing.length > 0 ? (
-                      <span className="font-sans font-medium text-amber-700">
+                      <span className="font-sans font-semibold text-amber-700">
                         ขาด {missing.length} ช่อง
                       </span>
                     ) : (
-                      <span className="text-emerald-700">
+                      <span className="font-semibold text-emerald-700">
                         {item.targetLaunch || 'ครบถ้วน'}
                       </span>
                     )}
@@ -973,11 +1052,10 @@ export const NpdUpdateFormPage: React.FC<NpdUpdateFormPageProps> = ({
                             onClick={() =>
                               updateField('status', statusOption as NpdStatus)
                             }
-                            className={`rounded-md border px-3 py-2 text-left text-xs font-medium transition-colors ${
+                            className={`rounded-lg border px-3 py-2.5 text-left text-xs font-medium transition-colors ${getStatusOptionButtonClasses(
+                              statusOption,
                               active
-                                ? 'border-blue-600 bg-blue-50 text-blue-900'
-                                : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-                            }`}
+                            )}`}
                           >
                             {statusOption}
                           </button>

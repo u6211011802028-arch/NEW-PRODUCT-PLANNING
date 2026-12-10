@@ -184,7 +184,7 @@ export const NpdItemDrawer: React.FC<NpdItemDrawerProps> = ({
       }}
     >
       <div className="flex h-full w-full max-w-xl flex-col border-l border-slate-200 bg-white shadow-xl">
-        <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4">
+        <div className="flex items-center justify-between border-b border-slate-200 bg-slate-50/75 px-6 py-4">
           <div className="min-w-0">
             <div className="flex items-center gap-2 text-xs font-medium text-slate-500">
               <span>{isNew ? 'เพิ่มรายการใหม่' : `ลำดับที่ ${draft.seq}`}</span>
@@ -465,7 +465,15 @@ export const NpdItemDrawer: React.FC<NpdItemDrawerProps> = ({
                   onChange={(e) =>
                     updateField('status', e.target.value as NpdStatus)
                   }
-                  className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                  className={`w-full rounded-md border px-3 py-2 text-sm font-medium focus:border-blue-600 focus:outline-none ${
+                    draft.status === 'Completed (เสร็จสิ้น)'
+                      ? 'border-emerald-300 bg-emerald-50 text-emerald-900'
+                      : draft.status === 'In Progress (กำลังดำเนินการ)'
+                        ? 'border-blue-300 bg-blue-50 text-blue-900'
+                        : draft.status === 'Pending (รอดำเนินการ)'
+                          ? 'border-amber-300 bg-amber-50 text-amber-900'
+                          : 'border-slate-300 bg-slate-50 text-slate-800'
+                  }`}
                 >
                   {NPD_STATUS_OPTIONS.map((statusOpt) => (
                     <option key={statusOpt} value={statusOpt}>

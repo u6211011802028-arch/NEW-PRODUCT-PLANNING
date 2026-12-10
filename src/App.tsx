@@ -1231,7 +1231,7 @@ export default function App() {
   };
 
   return (
-    <div className="flex h-dvh flex-col overflow-hidden bg-slate-50 text-slate-900 lg:flex-row">
+    <div className="flex h-dvh flex-col overflow-hidden bg-[#F6F8FB] text-slate-900 lg:flex-row">
       {/* Desktop Sidebar */}
       <aside className="hidden w-64 shrink-0 flex-col border-r border-slate-200 bg-white lg:flex">
         <div className="border-b border-slate-200 px-5 py-4">
@@ -1243,7 +1243,7 @@ export default function App() {
           </div>
         </div>
 
-        <nav className="flex-1 space-y-1 px-3 py-4" aria-label="เมนูหลัก">
+        <nav className="flex-1 space-y-1 overflow-y-auto px-3 py-4" aria-label="เมนูหลัก">
           {navItems.map((nav) => {
             const Icon = nav.icon;
             const active = activeView === nav.key;
@@ -1252,10 +1252,10 @@ export default function App() {
                 key={nav.key}
                 type="button"
                 onClick={() => setActiveView(nav.key)}
-                className={`flex w-full items-center gap-2.5 whitespace-nowrap rounded-md px-3 py-2 text-left text-xs font-medium transition-colors ${
+                className={`flex w-full items-center gap-2.5 whitespace-nowrap rounded-lg px-3 py-2.5 text-left text-xs transition-colors ${
                   active
-                    ? 'bg-blue-50 text-blue-800'
-                    : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                    ? 'bg-blue-50 font-semibold text-blue-800 ring-1 ring-inset ring-blue-200/80'
+                    : 'font-medium text-slate-600 hover:bg-slate-100/80 hover:text-slate-900'
                 }`}
               >
                 <Icon
@@ -1270,7 +1270,7 @@ export default function App() {
 
           <div className="pt-6">
             <div className="flex items-center justify-between px-3 pb-2">
-              <span className="text-[11px] font-semibold text-slate-400">
+              <span className="text-[11px] font-semibold text-slate-500">
                 กรองตามแบรนด์
               </span>
               <button
@@ -1279,7 +1279,7 @@ export default function App() {
                   setAddingSidebarBrand((prev) => !prev);
                   setSidebarBrandInput('');
                 }}
-                className="inline-flex items-center gap-0.5 text-[11px] font-medium text-blue-700 hover:text-blue-800"
+                className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-blue-700 hover:text-blue-800"
               >
                 <Plus className="h-3 w-3" />
                 เพิ่ม
@@ -1303,11 +1303,11 @@ export default function App() {
                   value={sidebarBrandInput}
                   onChange={(e) => setSidebarBrandInput(e.target.value)}
                   placeholder="ชื่อแบรนด์ใหม่"
-                  className="min-w-0 flex-1 rounded border border-blue-500 px-2 py-1 text-xs text-slate-900 focus:outline-none"
+                  className="min-w-0 flex-1 rounded-md border border-blue-500 px-2 py-1 text-xs text-slate-900 focus:outline-none"
                 />
                 <button
                   type="submit"
-                  className="shrink-0 rounded bg-blue-700 px-2 py-1 text-[11px] font-semibold text-white hover:bg-blue-800"
+                  className="shrink-0 rounded-md bg-blue-700 px-2 py-1 text-[11px] font-semibold text-white hover:bg-blue-800"
                 >
                   เพิ่ม
                 </button>
@@ -1320,9 +1320,9 @@ export default function App() {
                   setBrandFilter('ALL');
                   setActiveView('table');
                 }}
-                className={`flex w-full items-center justify-between rounded-md px-3 py-1.5 text-xs transition-colors ${
+                className={`flex w-full items-center justify-between rounded-lg px-3 py-1.5 text-xs transition-colors ${
                   brandFilter === 'ALL' && activeView === 'table'
-                    ? 'bg-slate-100 font-semibold text-slate-900'
+                    ? 'bg-indigo-50/80 font-semibold text-indigo-900'
                     : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
                 }`}
               >
@@ -1342,9 +1342,9 @@ export default function App() {
                       setBrandFilter(brand);
                       setActiveView('table');
                     }}
-                    className={`flex w-full items-center justify-between rounded-md px-3 py-1.5 text-xs transition-colors ${
+                    className={`flex w-full items-center justify-between rounded-lg px-3 py-1.5 text-xs transition-colors ${
                       isSelected
-                        ? 'bg-slate-100 font-semibold text-slate-900'
+                        ? 'bg-indigo-50/80 font-semibold text-indigo-900'
                         : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
                     }`}
                   >
@@ -1359,29 +1359,38 @@ export default function App() {
           </div>
         </nav>
 
-        <div className="space-y-3 border-t border-slate-200 p-4">
+        <div className="space-y-3 border-t border-slate-200 bg-slate-50/70 p-4">
           {connection ? (
             <div className="space-y-1 text-xs">
-              <div className="font-medium text-slate-700">
-                Google Sheet ที่เชื่อมต่อ
+              <div className="font-semibold text-emerald-800">
+                เชื่อมต่อ Google Sheet แล้ว
               </div>
-              <div className="truncate text-[11px] text-slate-500">
+              <div className="truncate text-[11px] text-slate-600">
                 {connection.spreadsheetTitle} ({connection.sheetTitle})
               </div>
+              {connection.lastSyncedAt && (
+                <div className="font-mono text-[11px] text-slate-500 tabular-nums">
+                  ซิงค์ล่าสุด: {connection.lastSyncedAt}
+                </div>
+              )}
               <a
                 href={connection.spreadsheetUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-1 text-[11px] font-medium text-blue-700 hover:underline"
+                className="inline-flex items-center gap-1 pt-0.5 text-[11px] font-semibold text-blue-700 hover:underline"
               >
-                เปิดชีต
+                เปิดสเปรดชีต
                 <ExternalLink className="h-3 w-3" />
               </a>
             </div>
           ) : (
-            <div className="text-[11px] text-slate-500">
-              ยังไม่ได้เชื่อมต่อไฟล์ Google Sheets
-            </div>
+            <button
+              type="button"
+              onClick={() => setActiveView('sheets')}
+              className="text-left text-[11px] font-medium text-slate-500 hover:text-blue-700"
+            >
+              ยังไม่ได้เชื่อมต่อ Google Sheets · คลิกเพื่อตั้งค่า
+            </button>
           )}
 
           <button

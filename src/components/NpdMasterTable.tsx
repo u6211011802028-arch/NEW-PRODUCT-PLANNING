@@ -30,14 +30,14 @@ const METRIC_LABELS: Record<MetricFilterKey, string> = {
 function getStatusSelectClasses(status: NpdStatus): string {
   switch (status) {
     case 'Completed (เสร็จสิ้น)':
-      return 'border-emerald-300 bg-emerald-50/60 text-emerald-800';
+      return 'border-emerald-300 bg-emerald-50 text-emerald-800';
     case 'In Progress (กำลังดำเนินการ)':
-      return 'border-blue-300 bg-blue-50/60 text-blue-800';
+      return 'border-blue-300 bg-blue-50 text-blue-800';
     case 'Pending (รอดำเนินการ)':
-      return 'border-amber-300 bg-amber-50/60 text-amber-800';
+      return 'border-amber-300 bg-amber-50 text-amber-800';
     case 'Not started (ยังไม่เริ่ม)':
     default:
-      return 'border-slate-300 bg-slate-50 text-slate-700';
+      return 'border-slate-300 bg-slate-100/80 text-slate-700';
   }
 }
 
@@ -54,6 +54,7 @@ export const NpdMasterTable: React.FC<NpdMasterTableProps> = ({
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [typeFilter, setTypeFilter] = useState<string>('ALL');
+  const [statusFilter, setStatusFilter] = useState<string>('ALL');
   const [purchaserFilter, setPurchaserFilter] = useState<string>('ALL');
   const [sortField, setSortField] = useState<SortField>('seq');
   const [sortAsc, setSortAsc] = useState(true);
@@ -98,6 +99,7 @@ export const NpdMasterTable: React.FC<NpdMasterTableProps> = ({
 
       if (brandFilter !== 'ALL' && item.brand !== brandFilter) return false;
       if (typeFilter !== 'ALL' && item.type !== typeFilter) return false;
+      if (statusFilter !== 'ALL' && item.status !== statusFilter) return false;
       if (purchaserFilter !== 'ALL' && item.purchaser !== purchaserFilter)
         return false;
 
@@ -141,6 +143,7 @@ export const NpdMasterTable: React.FC<NpdMasterTableProps> = ({
     metricFilter,
     brandFilter,
     typeFilter,
+    statusFilter,
     purchaserFilter,
     searchQuery,
     sortField,
@@ -160,6 +163,7 @@ export const NpdMasterTable: React.FC<NpdMasterTableProps> = ({
     searchQuery.trim() !== '' ||
     brandFilter !== 'ALL' ||
     typeFilter !== 'ALL' ||
+    statusFilter !== 'ALL' ||
     purchaserFilter !== 'ALL' ||
     metricFilter !== 'all';
 
@@ -167,16 +171,17 @@ export const NpdMasterTable: React.FC<NpdMasterTableProps> = ({
     setSearchQuery('');
     onBrandFilterChange('ALL');
     setTypeFilter('ALL');
+    setStatusFilter('ALL');
     setPurchaserFilter('ALL');
     onClearMetricFilter();
   };
 
   return (
-    <div className="rounded-lg border border-slate-200 bg-white">
+    <div className="overflow-hidden rounded-xl border border-slate-200/90 bg-white">
       {/* Toolbar */}
-      <div className="flex flex-col gap-3 border-b border-slate-200 px-4 py-3.5 lg:flex-row lg:items-center lg:justify-between">
-        <div className="flex flex-1 flex-wrap items-center gap-2.5">
-          <div className="relative min-w-[240px] flex-1 sm:max-w-xs">
+      <div className="flex flex-col gap-3 border-b border-slate-200 bg-slate-50/70 px-4 py-3.5 lg:flex-row lg:items-center lg:justify-between">
+        <div className="flex flex-1 flex-wrap items-center gap-2">
+          <div className="relative min-w-[220px] flex-1 sm:max-w-xs">
             <Search
               className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400"
               aria-hidden="true"
@@ -186,7 +191,7 @@ export const NpdMasterTable: React.FC<NpdMasterTableProps> = ({
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="ค้นหารหัสสินค้า, ชื่อ, คอนเซปต์, ผู้ผลิต..."
-              className="w-full rounded-md border border-slate-300 bg-white py-2 pl-9 pr-8 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none"
+              className="w-full rounded-lg border border-slate-300 bg-white py-2 pl-9 pr-8 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none"
             />
             {searchQuery && (
               <button
@@ -204,7 +209,7 @@ export const NpdMasterTable: React.FC<NpdMasterTableProps> = ({
             aria-label="กรองตามแบรนด์"
             value={brandFilter}
             onChange={(e) => onBrandFilterChange(e.target.value)}
-            className="rounded-md border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-700 focus:border-blue-600 focus:outline-none"
+            className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-700 focus:border-blue-600 focus:outline-none"
           >
             <option value="ALL">แบรนด์: ทั้งหมด</option>
             {brands.map((b) => (
@@ -215,10 +220,24 @@ export const NpdMasterTable: React.FC<NpdMasterTableProps> = ({
           </select>
 
           <select
+            aria-label="กรองตามสถานะ"
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value)}
+            className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-700 focus:border-blue-600 focus:outline-none"
+          >
+            <option value="ALL">สถานะ: ทั้งหมด</option>
+            {NPD_STATUS_OPTIONS.map((s) => (
+              <option key={s} value={s}>
+                {s}
+              </option>
+            ))}
+          </select>
+
+          <select
             aria-label="กรองตามประเภท"
             value={typeFilter}
             onChange={(e) => setTypeFilter(e.target.value)}
-            className="rounded-md border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-700 focus:border-blue-600 focus:outline-none"
+            className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-700 focus:border-blue-600 focus:outline-none"
           >
             <option value="ALL">ประเภท: ทั้งหมด</option>
             {itemTypes.map((t) => (
@@ -232,7 +251,7 @@ export const NpdMasterTable: React.FC<NpdMasterTableProps> = ({
             aria-label="กรองตามผู้จัดซื้อ"
             value={purchaserFilter}
             onChange={(e) => setPurchaserFilter(e.target.value)}
-            className="rounded-md border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-700 focus:border-blue-600 focus:outline-none"
+            className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-700 focus:border-blue-600 focus:outline-none"
           >
             <option value="ALL">จัดซื้อ: ทั้งหมด</option>
             {purchasers.map((p) => (
@@ -246,7 +265,7 @@ export const NpdMasterTable: React.FC<NpdMasterTableProps> = ({
             <button
               type="button"
               onClick={resetAllFilters}
-              className="whitespace-nowrap rounded-md px-2.5 py-2 text-xs font-medium text-blue-700 transition-colors hover:bg-blue-50"
+              className="whitespace-nowrap rounded-lg px-2.5 py-2 text-xs font-semibold text-blue-700 transition-colors hover:bg-blue-50"
             >
               ล้างตัวกรอง
             </button>
@@ -386,8 +405,8 @@ export const NpdMasterTable: React.FC<NpdMasterTableProps> = ({
           <div className="hidden overflow-x-auto md:block">
             <table className="w-full min-w-[1180px] border-collapse text-left">
               <thead>
-              <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-600">
-                <th className="w-14 px-3.5 py-2.5">
+              <tr className="border-b border-slate-200 bg-slate-100/80 text-[11px] font-semibold text-slate-700">
+                <th className="w-14 px-3.5 py-3">
                   <button
                     type="button"
                     onClick={() => toggleSort('seq')}
@@ -397,11 +416,11 @@ export const NpdMasterTable: React.FC<NpdMasterTableProps> = ({
                     <ArrowUpDown className="h-3 w-3" />
                   </button>
                 </th>
-                <th className="w-28 px-3 py-2.5">รหัสสินค้า</th>
-                <th className="min-w-[240px] px-3 py-2.5">
+                <th className="w-28 px-3 py-3">รหัสสินค้า</th>
+                <th className="min-w-[240px] px-3 py-3">
                   รายละเอียดสินค้า & คอนเซปต์
                 </th>
-                <th className="w-28 px-3 py-2.5">
+                <th className="w-28 px-3 py-3">
                   <button
                     type="button"
                     onClick={() => toggleSort('brand')}
@@ -411,7 +430,7 @@ export const NpdMasterTable: React.FC<NpdMasterTableProps> = ({
                     <ArrowUpDown className="h-3 w-3" />
                   </button>
                 </th>
-                <th className="w-48 px-3 py-2.5">
+                <th className="w-48 px-3 py-3">
                   <button
                     type="button"
                     onClick={() => toggleSort('status')}
@@ -421,11 +440,11 @@ export const NpdMasterTable: React.FC<NpdMasterTableProps> = ({
                     <ArrowUpDown className="h-3 w-3" />
                   </button>
                 </th>
-                <th className="w-32 px-3 py-2.5">แหล่งที่มา</th>
-                <th className="w-40 px-3 py-2.5">ทีมผู้รับผิดชอบ</th>
-                <th className="w-28 px-3 py-2.5">ผู้ผลิต</th>
-                <th className="w-28 px-3 py-2.5">เสร็จออกแบบ</th>
-                <th className="w-28 px-3 py-2.5">
+                <th className="w-32 px-3 py-3">แหล่งที่มา</th>
+                <th className="w-40 px-3 py-3">ทีมผู้รับผิดชอบ</th>
+                <th className="w-28 px-3 py-3">ผู้ผลิต</th>
+                <th className="w-28 px-3 py-3">เสร็จออกแบบ</th>
+                <th className="w-28 px-3 py-3">
                   <button
                     type="button"
                     onClick={() => toggleSort('targetLaunch')}
@@ -435,28 +454,32 @@ export const NpdMasterTable: React.FC<NpdMasterTableProps> = ({
                     <ArrowUpDown className="h-3 w-3" />
                   </button>
                 </th>
-                <th className="w-20 px-3 py-2.5 text-right">จัดการ</th>
+                <th className="w-20 px-3 py-3 text-right">จัดการ</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-200 text-xs">
+            <tbody className="divide-y divide-slate-200/80 text-xs">
               {filteredItems.map((item) => (
                 <tr
                   key={item.id}
-                  className="transition-colors hover:bg-slate-50/80"
+                  onClick={() => onSelectItem(item)}
+                  className="cursor-pointer transition-colors even:bg-slate-50/45 hover:bg-blue-50/50"
                 >
-                  <td className="px-3.5 py-2.5 font-mono text-slate-500 tabular-nums">
+                  <td className="px-3.5 py-3 font-mono text-slate-400 tabular-nums">
                     {String(item.seq).padStart(2, '0')}
                   </td>
-                  <td className="px-3 py-2.5 font-mono font-medium text-slate-800">
+                  <td className="px-3 py-3 font-mono font-semibold text-indigo-900">
                     {item.itemCode || (
-                      <span className="text-slate-300">—</span>
+                      <span className="font-normal text-slate-300">—</span>
                     )}
                   </td>
-                  <td className="px-3 py-2.5">
+                  <td className="px-3 py-3">
                     <button
                       type="button"
-                      onClick={() => onSelectItem(item)}
-                      className="text-left font-medium text-slate-900 hover:text-blue-700"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onSelectItem(item);
+                      }}
+                      className="text-left font-semibold text-slate-900 hover:text-blue-700"
                     >
                       {item.description}
                     </button>
@@ -471,7 +494,7 @@ export const NpdMasterTable: React.FC<NpdMasterTableProps> = ({
                       </p>
                     )}
                   </td>
-                  <td className="px-3 py-2.5">
+                  <td className="px-3 py-3">
                     <div className="font-semibold text-slate-900">
                       {item.brand || '—'}
                     </div>
@@ -479,14 +502,17 @@ export const NpdMasterTable: React.FC<NpdMasterTableProps> = ({
                       {[item.category, item.type].filter(Boolean).join(' · ')}
                     </div>
                   </td>
-                  <td className="px-3 py-2.5">
+                  <td
+                    className="px-3 py-3"
+                    onClick={(e) => e.stopPropagation()}
+                  >
                     <select
                       aria-label={`เปลี่ยนสถานะของ ${item.description}`}
                       value={item.status}
                       onChange={(e) =>
                         onStatusChange(item.id, e.target.value as NpdStatus)
                       }
-                      className={`w-full rounded border px-2 py-1 text-[11px] font-medium focus:border-blue-600 focus:outline-none ${getStatusSelectClasses(
+                      className={`w-full cursor-pointer rounded-md border px-2 py-1.5 text-[11px] font-medium focus:border-blue-600 focus:outline-none ${getStatusSelectClasses(
                         item.status
                       )}`}
                     >
@@ -497,13 +523,13 @@ export const NpdMasterTable: React.FC<NpdMasterTableProps> = ({
                       ))}
                     </select>
                   </td>
-                  <td className="px-3 py-2.5 text-slate-600">
+                  <td className="px-3 py-3 text-slate-600">
                     {item.source || (
-                      <span className="text-slate-300">แผนใหม่</span>
+                      <span className="text-slate-400">แผนใหม่</span>
                     )}
                   </td>
-                  <td className="px-3 py-2.5">
-                    <div className="text-[11px] text-slate-700">
+                  <td className="px-3 py-3">
+                    <div className="text-[11px] font-medium text-slate-700">
                       {[
                         item.designer ? `D: ${item.designer}` : '',
                         item.purchaser ? `P: ${item.purchaser}` : '',
@@ -517,26 +543,33 @@ export const NpdMasterTable: React.FC<NpdMasterTableProps> = ({
                       </div>
                     )}
                   </td>
-                  <td className="px-3 py-2.5 text-slate-600">
+                  <td className="px-3 py-3 text-slate-600">
                     {item.vendor || <span className="text-slate-300">—</span>}
                   </td>
-                  <td className="px-3 py-2.5 font-mono text-[11px] text-slate-600 tabular-nums">
+                  <td className="px-3 py-3 font-mono text-[11px] text-slate-600 tabular-nums">
                     {item.processCompleted || (
                       <span className="text-slate-300">—</span>
                     )}
                   </td>
-                  <td className="px-3 py-2.5 font-mono text-[11px] font-medium text-slate-800 tabular-nums">
-                    {item.targetLaunch || (
-                      <span className="font-sans font-normal text-slate-400">
+                  <td className="px-3 py-3 font-mono text-[11px] tabular-nums">
+                    {item.targetLaunch ? (
+                      <span className="font-semibold text-emerald-700">
+                        {item.targetLaunch}
+                      </span>
+                    ) : (
+                      <span className="font-sans font-normal text-amber-700/80">
                         ยังไม่ระบุ
                       </span>
                     )}
                   </td>
-                  <td className="px-3 py-2.5 text-right">
+                  <td className="px-3 py-3 text-right">
                     <button
                       type="button"
-                      onClick={() => onSelectItem(item)}
-                      className="inline-flex items-center gap-1 rounded border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 transition-colors hover:border-slate-300 hover:bg-slate-50"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onSelectItem(item);
+                      }}
+                      className="inline-flex items-center gap-1 whitespace-nowrap rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-medium text-slate-700 transition-colors hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700"
                     >
                       <Edit3 className="h-3 w-3" />
                       แก้ไข
