@@ -6,6 +6,7 @@ import { MetricFilterKey } from './NpdKpiStrip';
 
 interface NpdMasterTableProps {
   items: NpdItem[];
+  availableBrands?: string[];
   metricFilter: MetricFilterKey;
   brandFilter: string;
   onBrandFilterChange: (brand: string) => void;
@@ -42,6 +43,7 @@ function getStatusSelectClasses(status: NpdStatus): string {
 
 export const NpdMasterTable: React.FC<NpdMasterTableProps> = ({
   items,
+  availableBrands = [],
   metricFilter,
   brandFilter,
   onBrandFilterChange,
@@ -57,10 +59,10 @@ export const NpdMasterTable: React.FC<NpdMasterTableProps> = ({
   const [sortAsc, setSortAsc] = useState(true);
 
   const brands = useMemo(() => {
-    const set = new Set<string>();
+    const set = new Set<string>(availableBrands);
     items.forEach((i) => i.brand && set.add(i.brand));
     return Array.from(set).sort();
-  }, [items]);
+  }, [items, availableBrands]);
 
   const purchasers = useMemo(() => {
     const set = new Set<string>();

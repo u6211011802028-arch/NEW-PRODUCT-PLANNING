@@ -1,11 +1,15 @@
-import React, { useEffect, useState } from 'react';
-import { Copy, Trash2, X } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Check, Copy, Plus, Trash2, X } from 'lucide-react';
 import { NpdItem, NpdStatus } from '../types/npd';
 import { NPD_STATUS_OPTIONS } from '../data/initialNpdData';
 
 interface NpdItemDrawerProps {
   item: NpdItem | null;
   isNew: boolean;
+  availableBrands?: string[];
+  availableCategories?: string[];
+  onAddBrand?: (brand: string) => void;
+  onAddCategory?: (category: string) => void;
   onClose: () => void;
   onSave: (item: NpdItem) => void;
   onRequestDelete: (item: NpdItem) => void;
@@ -36,6 +40,10 @@ const EMPTY_DRAFT = (nextSeq: number): NpdItem => ({
 export const NpdItemDrawer: React.FC<NpdItemDrawerProps> = ({
   item,
   isNew,
+  availableBrands = ['SAKURA', 'I-PAINT'],
+  availableCategories = ['ART'],
+  onAddBrand,
+  onAddCategory,
   onClose,
   onSave,
   onRequestDelete,
@@ -43,26 +51,96 @@ export const NpdItemDrawer: React.FC<NpdItemDrawerProps> = ({
   onDuplicateItem,
 }) => {
   const [draft, setDraft] = useState<NpdItem | null>(item);
+  const [originalSnapshot, setOriginalSnapshot] = useState<NpdItem | null>(
+    item ? { ...item } : null
+  );
   const [error, setError] = useState<string | null>(null);
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
+
+  const [addingBrand, setAddingBrand] = useState(false);
+  const [newBrandInput, setNewBrandInput] = useState('');
+  const [addingCategory, setAddingCategory] = useState(false);
+  const [newCategoryInput, setNewCategoryInput] = useState('');
+
+  const itemId = item?.id ?? null;
 
   useEffect(() => {
     setDraft(item ? { ...item } : null);
+    setOriginalSnapshot(item ? { ...item } : null);
     setError(null);
-  }, [item]);
+    setConfirmDiscard(false);
+    setAddingBrand(false);
+    setNewBrandInput('');
+    setAddingCategory(false);
+    setNewCategoryInput('');
+    // Only reset draft when opening a different item or toggling new/edit mode
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [itemId, isNew]);
+
+  const isDirty = useMemo(() => {
+    if (!draft || !originalSnapshot) return false;
+    return JSON.stringify(draft) !== JSON.stringify(originalSnapshot);
+  }, [draft, originalSnapshot]);
+
+  const requestClose = () => {
+    if (isDirty) {
+      setConfirmDiscard(true);
+      return;
+    }
+    setConfirmDiscard(false);
+    onClose();
+  };
 
   useEffect(() => {
-    if (!item) return;
+    if (!itemId) return;
     const handleKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') {
+        if (isDirty) {
+          setConfirmDiscard(true);
+        } else {
+          onClose();
+        }
+      }
     };
     window.addEventListener('keydown', handleKey);
     return () => window.removeEventListener('keydown', handleKey);
-  }, [item, onClose]);
+  }, [itemId, isDirty, onClose]);
+
+  const brandOptions = useMemo(() => {
+    const set = new Set<string>(availableBrands);
+    if (draft?.brand) set.add(draft.brand);
+    return Array.from(set).sort();
+  }, [availableBrands, draft?.brand]);
+
+  const categoryOptions = useMemo(() => {
+    const set = new Set<string>(availableCategories);
+    if (draft?.category) set.add(draft.category);
+    return Array.from(set).sort();
+  }, [availableCategories, draft?.category]);
 
   if (!draft) return null;
 
   const updateField = <K extends keyof NpdItem>(key: K, value: NpdItem[K]) => {
     setDraft((prev) => (prev ? { ...prev, [key]: value } : prev));
+    if (confirmDiscard) setConfirmDiscard(false);
+  };
+
+  const handleConfirmAddBrand = () => {
+    const trimmed = newBrandInput.trim();
+    if (!trimmed) return;
+    onAddBrand?.(trimmed);
+    updateField('brand', trimmed);
+    setNewBrandInput('');
+    setAddingBrand(false);
+  };
+
+  const handleConfirmAddCategory = () => {
+    const trimmed = newCategoryInput.trim();
+    if (!trimmed) return;
+    onAddCategory?.(trimmed);
+    updateField('category', trimmed);
+    setNewCategoryInput('');
+    setAddingCategory(false);
   };
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -71,12 +149,17 @@ export const NpdItemDrawer: React.FC<NpdItemDrawerProps> = ({
       setError('กรุณาระบุรายละเอียดสินค้า (Description)');
       return;
     }
+    const finalBrand = draft.brand.trim();
+    const finalCategory = draft.category.trim();
+    if (finalBrand) onAddBrand?.(finalBrand);
+    if (finalCategory) onAddCategory?.(finalCategory);
+
     onSave({
       ...draft,
       itemCode: draft.itemCode.trim(),
       description: draft.description.trim(),
-      brand: draft.brand.trim(),
-      category: draft.category.trim(),
+      brand: finalBrand,
+      category: finalCategory,
       type: draft.type.trim(),
       concept: draft.concept.trim(),
       source: draft.source.trim(),
@@ -96,19 +179,25 @@ export const NpdItemDrawer: React.FC<NpdItemDrawerProps> = ({
       role="dialog"
       aria-modal="true"
       aria-labelledby="npd-drawer-title"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) requestClose();
       }}
     >
       <div className="flex h-full w-full max-w-xl flex-col border-l border-slate-200 bg-white shadow-xl">
         <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4">
-          <div>
-            <p className="text-xs font-medium text-slate-500">
-              {isNew ? 'เพิ่มรายการใหม่' : `ลำดับที่ ${draft.seq}`}
-            </p>
+          <div className="min-w-0">
+            <div className="flex items-center gap-2 text-xs font-medium text-slate-500">
+              <span>{isNew ? 'เพิ่มรายการใหม่' : `ลำดับที่ ${draft.seq}`}</span>
+              {isDirty && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="text-amber-700">ยังไม่ได้บันทึก</span>
+                </>
+              )}
+            </div>
             <h2
               id="npd-drawer-title"
-              className="text-base font-semibold text-slate-900"
+              className="truncate text-base font-semibold text-slate-900"
             >
               {isNew
                 ? 'เพิ่มผลิตภัณฑ์ใหม่ (NPD 2027)'
@@ -117,13 +206,40 @@ export const NpdItemDrawer: React.FC<NpdItemDrawerProps> = ({
           </div>
           <button
             type="button"
-            onClick={onClose}
-            className="rounded-md p-1.5 text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-600"
+            onClick={requestClose}
+            className="shrink-0 rounded-md p-1.5 text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-600"
             aria-label="ปิดหน้าต่างแก้ไข"
           >
             <X className="h-5 w-5" />
           </button>
         </div>
+
+        {confirmDiscard && isDirty && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-200 bg-amber-50 px-6 py-2.5 text-xs text-amber-900">
+            <span className="font-medium">
+              มีการแก้ไขที่ยังไม่ได้บันทึก ต้องการปิดหน้าต่างหรือไม่?
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmDiscard(false)}
+                className="whitespace-nowrap rounded border border-amber-300 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
+              >
+                พิมพ์ต่อ
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setConfirmDiscard(false);
+                  onClose();
+                }}
+                className="whitespace-nowrap rounded bg-amber-700 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-amber-800"
+              >
+                ทิ้งการแก้ไขและปิด
+              </button>
+            </div>
+          </div>
+        )}
 
         <form
           onSubmit={handleSubmit}
@@ -151,7 +267,8 @@ export const NpdItemDrawer: React.FC<NpdItemDrawerProps> = ({
               </div>
               <div className="sm:col-span-2">
                 <label className="mb-1.5 block text-xs font-medium text-slate-700">
-                  รายละเอียดสินค้า (Description) <span className="text-red-600">*</span>
+                  รายละเอียดสินค้า (Description){' '}
+                  <span className="text-red-600">*</span>
                 </label>
                 <input
                   type="text"
@@ -165,32 +282,145 @@ export const NpdItemDrawer: React.FC<NpdItemDrawerProps> = ({
 
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
               <div>
-                <label className="mb-1.5 block text-xs font-medium text-slate-700">
-                  แบรนด์ (Brand)
-                </label>
-                <input
-                  type="text"
-                  list="brand-suggestions"
-                  value={draft.brand}
-                  onChange={(e) => updateField('brand', e.target.value)}
-                  className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
-                />
-                <datalist id="brand-suggestions">
-                  <option value="SAKURA" />
-                  <option value="I-PAINT" />
-                </datalist>
+                <div className="mb-1.5 flex items-center justify-between gap-1">
+                  <label className="block text-xs font-medium text-slate-700">
+                    แบรนด์ (Brand)
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAddingBrand((prev) => !prev);
+                      setNewBrandInput('');
+                    }}
+                    className="inline-flex items-center gap-0.5 whitespace-nowrap text-[11px] font-medium text-blue-700 hover:text-blue-800"
+                  >
+                    <Plus className="h-3 w-3" />
+                    เพิ่มแบรนด์
+                  </button>
+                </div>
+                {addingBrand ? (
+                  <div className="flex items-center gap-1">
+                    <input
+                      type="text"
+                      autoFocus
+                      value={newBrandInput}
+                      onChange={(e) => setNewBrandInput(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          handleConfirmAddBrand();
+                        } else if (e.key === 'Escape') {
+                          e.stopPropagation();
+                          setAddingBrand(false);
+                        }
+                      }}
+                      placeholder="ชื่อแบรนด์ใหม่"
+                      className="min-w-0 flex-1 rounded-md border border-blue-500 px-2.5 py-2 text-xs text-slate-900 focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleConfirmAddBrand}
+                      className="shrink-0 rounded-md bg-blue-700 p-2 text-white hover:bg-blue-800"
+                      title="เพิ่มแบรนด์"
+                    >
+                      <Check className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setAddingBrand(false)}
+                      className="shrink-0 rounded-md border border-slate-300 bg-white p-2 text-slate-500 hover:bg-slate-50"
+                      title="ยกเลิก"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                ) : (
+                  <select
+                    value={draft.brand}
+                    onChange={(e) => updateField('brand', e.target.value)}
+                    className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                  >
+                    {!draft.brand && <option value="">-- เลือกแบรนด์ --</option>}
+                    {brandOptions.map((b) => (
+                      <option key={b} value={b}>
+                        {b}
+                      </option>
+                    ))}
+                  </select>
+                )}
               </div>
+
               <div>
-                <label className="mb-1.5 block text-xs font-medium text-slate-700">
-                  หมวดหมู่ (Category)
-                </label>
-                <input
-                  type="text"
-                  value={draft.category}
-                  onChange={(e) => updateField('category', e.target.value)}
-                  className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
-                />
+                <div className="mb-1.5 flex items-center justify-between gap-1">
+                  <label className="block text-xs font-medium text-slate-700">
+                    หมวดหมู่ (Category)
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAddingCategory((prev) => !prev);
+                      setNewCategoryInput('');
+                    }}
+                    className="inline-flex items-center gap-0.5 whitespace-nowrap text-[11px] font-medium text-blue-700 hover:text-blue-800"
+                  >
+                    <Plus className="h-3 w-3" />
+                    เพิ่มหมวด
+                  </button>
+                </div>
+                {addingCategory ? (
+                  <div className="flex items-center gap-1">
+                    <input
+                      type="text"
+                      autoFocus
+                      value={newCategoryInput}
+                      onChange={(e) => setNewCategoryInput(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          handleConfirmAddCategory();
+                        } else if (e.key === 'Escape') {
+                          e.stopPropagation();
+                          setAddingCategory(false);
+                        }
+                      }}
+                      placeholder="ชื่อหมวดสินค้าใหม่"
+                      className="min-w-0 flex-1 rounded-md border border-blue-500 px-2.5 py-2 text-xs text-slate-900 focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleConfirmAddCategory}
+                      className="shrink-0 rounded-md bg-blue-700 p-2 text-white hover:bg-blue-800"
+                      title="เพิ่มหมวดสินค้า"
+                    >
+                      <Check className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setAddingCategory(false)}
+                      className="shrink-0 rounded-md border border-slate-300 bg-white p-2 text-slate-500 hover:bg-slate-50"
+                      title="ยกเลิก"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                ) : (
+                  <select
+                    value={draft.category}
+                    onChange={(e) => updateField('category', e.target.value)}
+                    className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                  >
+                    {!draft.category && (
+                      <option value="">-- เลือกหมวดหมู่ --</option>
+                    )}
+                    {categoryOptions.map((c) => (
+                      <option key={c} value={c}>
+                        {c}
+                      </option>
+                    ))}
+                  </select>
+                )}
               </div>
+
               <div>
                 <label className="mb-1.5 block text-xs font-medium text-slate-700">
                   ประเภท (Type)
@@ -389,7 +619,7 @@ export const NpdItemDrawer: React.FC<NpdItemDrawerProps> = ({
             <div className="flex items-center gap-2.5">
               <button
                 type="button"
-                onClick={onClose}
+                onClick={requestClose}
                 className="whitespace-nowrap rounded-md border border-slate-300 bg-white px-4 py-2 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50"
               >
                 ยกเลิก

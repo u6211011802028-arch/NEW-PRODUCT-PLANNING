@@ -9,6 +9,7 @@ import {
   RotateCcw,
   Save,
   Search,
+  Tags,
   Trash2,
   X,
 } from 'lucide-react';
@@ -23,6 +24,13 @@ interface NpdUpdateFormPageProps {
   connection: SheetConnection | null;
   hasGoogleToken: boolean;
   isSyncing: boolean;
+  customBrands: string[];
+  customCategories: string[];
+  onAddBrand: (brand: string) => void;
+  onAddCategory: (category: string) => void;
+  onRemoveBrand: (brand: string) => void;
+  onRemoveCategory: (category: string) => void;
+  onEditingModalChange?: (isOpen: boolean) => void;
   onSaveItem: (item: NpdItem, isNew: boolean) => void;
   onRequestDeleteItem: (item: NpdItem) => void;
   onRequestPushToSheet: () => void;
@@ -45,6 +53,13 @@ export const NpdUpdateFormPage: React.FC<NpdUpdateFormPageProps> = ({
   connection,
   hasGoogleToken,
   isSyncing,
+  customBrands,
+  customCategories,
+  onAddBrand,
+  onAddCategory,
+  onRemoveBrand,
+  onRemoveCategory,
+  onEditingModalChange,
   onSaveItem,
   onRequestDeleteItem,
   onRequestPushToSheet,
@@ -53,12 +68,34 @@ export const NpdUpdateFormPage: React.FC<NpdUpdateFormPageProps> = ({
   const [queueFilter, setQueueFilter] = useState<QueueFilter>('all');
 
   const [isModalOpen, setIsModalOpen] = useState<boolean>(false);
+  const [isManagerOpen, setIsManagerOpen] = useState<boolean>(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [isNewMode, setIsNewMode] = useState<boolean>(false);
   const [draft, setDraft] = useState<NpdItem>(() => EMPTY_DRAFT(items.length + 1));
   const [formError, setFormError] = useState<string | null>(null);
   const [savedFeedback, setSavedFeedback] = useState<string | null>(null);
   const [confirmDiscard, setConfirmDiscard] = useState<boolean>(false);
+
+  // Inline brand / category creator state inside the item popup
+  const [addingBrand, setAddingBrand] = useState<boolean>(false);
+  const [newBrandInput, setNewBrandInput] = useState<string>('');
+  const [addingCategory, setAddingCategory] = useState<boolean>(false);
+  const [newCategoryInput, setNewCategoryInput] = useState<string>('');
+
+  // Manager modal input state
+  const [managerBrandInput, setManagerBrandInput] = useState<string>('');
+  const [managerCategoryInput, setManagerCategoryInput] = useState<string>('');
+
+  // Notify parent when popup or manager modal is open so background sync pauses
+  useEffect(() => {
+    onEditingModalChange?.(isModalOpen || isManagerOpen);
+  }, [isModalOpen, isManagerOpen, onEditingModalChange]);
+
+  useEffect(() => {
+    return () => {
+      onEditingModalChange?.(false);
+    };
+  }, [onEditingModalChange]);
 
   // Open popup automatically once if navigated with a specific item ID
   useEffect(() => {
@@ -71,25 +108,17 @@ export const NpdUpdateFormPage: React.FC<NpdUpdateFormPageProps> = ({
         setFormError(null);
         setSavedFeedback(null);
         setConfirmDiscard(false);
+        setAddingBrand(false);
+        setAddingCategory(false);
         setIsModalOpen(true);
       }
       onConsumeInitialSelection?.();
     }
   }, [initialSelectedId, items, onConsumeInitialSelection]);
 
-  // Close popup if currently edited item was deleted
-  useEffect(() => {
-    if (!isModalOpen || isNewMode) return;
-    if (selectedId && !items.some((i) => i.id === selectedId)) {
-      setIsModalOpen(false);
-      setSelectedId(null);
-      setConfirmDiscard(false);
-    }
-  }, [items, selectedId, isModalOpen, isNewMode]);
-
   const suggestions = useMemo(() => {
-    const brands = new Set<string>(['SAKURA', 'I-PAINT']);
-    const categories = new Set<string>(['ART']);
+    const brands = new Set<string>(['SAKURA', 'I-PAINT', ...customBrands]);
+    const categories = new Set<string>(['ART', ...customCategories]);
     const designers = new Set<string>();
     const purchasers = new Set<string>();
     const marketing = new Set<string>();
@@ -112,6 +141,23 @@ export const NpdUpdateFormPage: React.FC<NpdUpdateFormPageProps> = ({
       marketing: Array.from(marketing).sort(),
       vendors: Array.from(vendors).sort(),
     };
+  }, [items, customBrands, customCategories]);
+
+  const usageCounts = useMemo(() => {
+    const brandMap = new Map<string, number>();
+    const categoryMap = new Map<string, number>();
+    items.forEach((item) => {
+      if (item.brand) {
+        brandMap.set(item.brand, (brandMap.get(item.brand) || 0) + 1);
+      }
+      if (item.category) {
+        categoryMap.set(
+          item.category,
+          (categoryMap.get(item.category) || 0) + 1
+        );
+      }
+    });
+    return { brandMap, categoryMap };
   }, [items]);
 
   const incompleteCount = useMemo(
@@ -171,6 +217,16 @@ export const NpdUpdateFormPage: React.FC<NpdUpdateFormPageProps> = ({
     return JSON.stringify(draft) !== JSON.stringify(originalItem);
   }, [draft, originalItem, isNewMode, isModalOpen]);
 
+  // Close popup ONLY if currently edited item was deleted AND user hasn't made unsaved edits
+  useEffect(() => {
+    if (!isModalOpen || isNewMode || isDirty) return;
+    if (selectedId && !items.some((i) => i.id === selectedId)) {
+      setIsModalOpen(false);
+      setSelectedId(null);
+      setConfirmDiscard(false);
+    }
+  }, [items, selectedId, isModalOpen, isNewMode, isDirty]);
+
   // Escape key closes popup (guards unsaved edits)
   useEffect(() => {
     if (!isModalOpen) return;
@@ -187,6 +243,15 @@ export const NpdUpdateFormPage: React.FC<NpdUpdateFormPageProps> = ({
     return () => window.removeEventListener('keydown', handleKey);
   }, [isModalOpen, isDirty]);
 
+  useEffect(() => {
+    if (!isManagerOpen) return;
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setIsManagerOpen(false);
+    };
+    window.addEventListener('keydown', handleKey);
+    return () => window.removeEventListener('keydown', handleKey);
+  }, [isManagerOpen]);
+
   const openItemPopup = (item: NpdItem) => {
     setSelectedId(item.id);
     setIsNewMode(false);
@@ -194,6 +259,10 @@ export const NpdUpdateFormPage: React.FC<NpdUpdateFormPageProps> = ({
     setFormError(null);
     setSavedFeedback(null);
     setConfirmDiscard(false);
+    setAddingBrand(false);
+    setNewBrandInput('');
+    setAddingCategory(false);
+    setNewCategoryInput('');
     setIsModalOpen(true);
   };
 
@@ -204,12 +273,35 @@ export const NpdUpdateFormPage: React.FC<NpdUpdateFormPageProps> = ({
     setFormError(null);
     setSavedFeedback(null);
     setConfirmDiscard(false);
+    setAddingBrand(false);
+    setNewBrandInput('');
+    setAddingCategory(false);
+    setNewCategoryInput('');
     setIsModalOpen(true);
   };
 
   const updateField = <K extends keyof NpdItem>(key: K, value: NpdItem[K]) => {
     setDraft((prev) => ({ ...prev, [key]: value }));
     if (savedFeedback) setSavedFeedback(null);
+    if (confirmDiscard) setConfirmDiscard(false);
+  };
+
+  const handleConfirmInlineBrand = () => {
+    const trimmed = newBrandInput.trim();
+    if (!trimmed) return;
+    onAddBrand(trimmed);
+    updateField('brand', trimmed);
+    setNewBrandInput('');
+    setAddingBrand(false);
+  };
+
+  const handleConfirmInlineCategory = () => {
+    const trimmed = newCategoryInput.trim();
+    if (!trimmed) return;
+    onAddCategory(trimmed);
+    updateField('category', trimmed);
+    setNewCategoryInput('');
+    setAddingCategory(false);
   };
 
   const buildCleanedDraft = (): NpdItem => ({
@@ -237,6 +329,9 @@ export const NpdUpdateFormPage: React.FC<NpdUpdateFormPageProps> = ({
       setFormError('กรุณาระบุรายละเอียดสินค้า (Description)');
       return;
     }
+
+    if (cleaned.brand) onAddBrand(cleaned.brand);
+    if (cleaned.category) onAddCategory(cleaned.category);
 
     onSaveItem(cleaned, isNewMode);
 
@@ -331,6 +426,14 @@ export const NpdUpdateFormPage: React.FC<NpdUpdateFormPageProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setIsManagerOpen(true)}
+              className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-md border border-slate-300 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50"
+            >
+              <Tags className="h-3.5 w-3.5 text-slate-600" />
+              จัดการแบรนด์ / หมวดสินค้า
+            </button>
             {connection && hasGoogleToken && (
               <button
                 type="button"
@@ -521,10 +624,8 @@ export const NpdUpdateFormPage: React.FC<NpdUpdateFormPageProps> = ({
           role="dialog"
           aria-modal="true"
           aria-labelledby="update-popup-title"
-          onClick={(e) => {
-            if (e.target === e.currentTarget && !isDirty) {
-              setIsModalOpen(false);
-            }
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) requestCloseModal();
           }}
         >
           <div className="flex max-h-[92dvh] w-full max-w-3xl flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xl">
@@ -660,39 +761,161 @@ export const NpdUpdateFormPage: React.FC<NpdUpdateFormPageProps> = ({
 
                   <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
                     <div>
-                      <label className="mb-1.5 block text-xs font-medium text-slate-700">
-                        แบรนด์ (Brand)
-                      </label>
-                      <input
-                        type="text"
-                        list="popup-brand-list"
-                        value={draft.brand}
-                        onChange={(e) => updateField('brand', e.target.value)}
-                        className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
-                      />
-                      <datalist id="popup-brand-list">
-                        {suggestions.brands.map((b) => (
-                          <option key={b} value={b} />
-                        ))}
-                      </datalist>
+                      <div className="mb-1.5 flex items-center justify-between gap-1">
+                        <label className="block text-xs font-medium text-slate-700">
+                          แบรนด์ (Brand)
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAddingBrand((prev) => !prev);
+                            setNewBrandInput('');
+                          }}
+                          className="inline-flex items-center gap-0.5 whitespace-nowrap text-[11px] font-medium text-blue-700 hover:text-blue-800"
+                        >
+                          <Plus className="h-3 w-3" />
+                          เพิ่มแบรนด์
+                        </button>
+                      </div>
+                      {addingBrand ? (
+                        <div className="flex items-center gap-1">
+                          <input
+                            type="text"
+                            autoFocus
+                            value={newBrandInput}
+                            onChange={(e) => setNewBrandInput(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                handleConfirmInlineBrand();
+                              } else if (e.key === 'Escape') {
+                                e.stopPropagation();
+                                setAddingBrand(false);
+                              }
+                            }}
+                            placeholder="ระบุชื่อแบรนด์ใหม่"
+                            className="min-w-0 flex-1 rounded-md border border-blue-500 px-2.5 py-2 text-xs text-slate-900 focus:outline-none"
+                          />
+                          <button
+                            type="button"
+                            onClick={handleConfirmInlineBrand}
+                            className="shrink-0 rounded-md bg-blue-700 p-2 text-white hover:bg-blue-800"
+                            title="ยืนยันเพิ่มแบรนด์"
+                          >
+                            <Check className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setAddingBrand(false)}
+                            className="shrink-0 rounded-md border border-slate-300 bg-white p-2 text-slate-500 hover:bg-slate-50"
+                            title="ยกเลิก"
+                          >
+                            <X className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      ) : (
+                        <select
+                          value={draft.brand}
+                          onChange={(e) => updateField('brand', e.target.value)}
+                          className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                        >
+                          {!draft.brand && (
+                            <option value="">-- เลือกแบรนด์ --</option>
+                          )}
+                          {Array.from(
+                            new Set([
+                              ...suggestions.brands,
+                              ...(draft.brand ? [draft.brand] : []),
+                            ])
+                          )
+                            .sort()
+                            .map((b) => (
+                              <option key={b} value={b}>
+                                {b}
+                              </option>
+                            ))}
+                        </select>
+                      )}
                     </div>
 
                     <div>
-                      <label className="mb-1.5 block text-xs font-medium text-slate-700">
-                        หมวดหมู่ (Category)
-                      </label>
-                      <input
-                        type="text"
-                        list="popup-category-list"
-                        value={draft.category}
-                        onChange={(e) => updateField('category', e.target.value)}
-                        className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
-                      />
-                      <datalist id="popup-category-list">
-                        {suggestions.categories.map((c) => (
-                          <option key={c} value={c} />
-                        ))}
-                      </datalist>
+                      <div className="mb-1.5 flex items-center justify-between gap-1">
+                        <label className="block text-xs font-medium text-slate-700">
+                          หมวดหมู่สินค้า (Category)
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAddingCategory((prev) => !prev);
+                            setNewCategoryInput('');
+                          }}
+                          className="inline-flex items-center gap-0.5 whitespace-nowrap text-[11px] font-medium text-blue-700 hover:text-blue-800"
+                        >
+                          <Plus className="h-3 w-3" />
+                          เพิ่มหมวดสินค้า
+                        </button>
+                      </div>
+                      {addingCategory ? (
+                        <div className="flex items-center gap-1">
+                          <input
+                            type="text"
+                            autoFocus
+                            value={newCategoryInput}
+                            onChange={(e) => setNewCategoryInput(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                handleConfirmInlineCategory();
+                              } else if (e.key === 'Escape') {
+                                e.stopPropagation();
+                                setAddingCategory(false);
+                              }
+                            }}
+                            placeholder="ระบุชื่อหมวดสินค้าใหม่"
+                            className="min-w-0 flex-1 rounded-md border border-blue-500 px-2.5 py-2 text-xs text-slate-900 focus:outline-none"
+                          />
+                          <button
+                            type="button"
+                            onClick={handleConfirmInlineCategory}
+                            className="shrink-0 rounded-md bg-blue-700 p-2 text-white hover:bg-blue-800"
+                            title="ยืนยันเพิ่มหมวดสินค้า"
+                          >
+                            <Check className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setAddingCategory(false)}
+                            className="shrink-0 rounded-md border border-slate-300 bg-white p-2 text-slate-500 hover:bg-slate-50"
+                            title="ยกเลิก"
+                          >
+                            <X className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      ) : (
+                        <select
+                          value={draft.category}
+                          onChange={(e) =>
+                            updateField('category', e.target.value)
+                          }
+                          className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                        >
+                          {!draft.category && (
+                            <option value="">-- เลือกหมวดสินค้า --</option>
+                          )}
+                          {Array.from(
+                            new Set([
+                              ...suggestions.categories,
+                              ...(draft.category ? [draft.category] : []),
+                            ])
+                          )
+                            .sort()
+                            .map((c) => (
+                              <option key={c} value={c}>
+                                {c}
+                              </option>
+                            ))}
+                        </select>
+                      )}
                     </div>
 
                     <div>
@@ -984,6 +1207,201 @@ export const NpdUpdateFormPage: React.FC<NpdUpdateFormPageProps> = ({
                 </div>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Brand & Category Manager Modal */}
+      {isManagerOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-3 sm:p-5"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="brand-category-manager-title"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setIsManagerOpen(false);
+          }}
+        >
+          <div className="flex max-h-[88dvh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xl">
+            <div className="flex items-center justify-between gap-3 border-b border-slate-200 px-5 py-4 sm:px-6">
+              <div>
+                <h3
+                  id="brand-category-manager-title"
+                  className="text-base font-semibold text-slate-900"
+                >
+                  จัดการแบรนด์และหมวดหมู่สินค้า
+                </h3>
+                <p className="mt-0.5 text-xs text-slate-500">
+                  เพิ่มชื่อแบรนด์และหมวดสินค้าใหม่ไว้ใช้งานทันทีในหน้ากรอกและตัวกรอง
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsManagerOpen(false)}
+                className="shrink-0 rounded-md p-1.5 text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-600"
+                aria-label="ปิดหน้าต่างจัดการแบรนด์และหมวดหมู่"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="grid flex-1 grid-cols-1 divide-y divide-slate-200 overflow-y-auto sm:grid-cols-2 sm:divide-x sm:divide-y-0">
+              {/* Brands Column */}
+              <div className="space-y-4 p-5">
+                <div>
+                  <h4 className="text-xs font-semibold text-slate-900">
+                    แบรนด์สินค้า (Brands)
+                  </h4>
+                  <p className="mt-0.5 text-[11px] text-slate-500">
+                    ทั้งหมด {suggestions.brands.length} แบรนด์
+                  </p>
+                </div>
+
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const trimmed = managerBrandInput.trim();
+                    if (!trimmed) return;
+                    onAddBrand(trimmed);
+                    setManagerBrandInput('');
+                  }}
+                  className="flex items-center gap-2"
+                >
+                  <input
+                    type="text"
+                    value={managerBrandInput}
+                    onChange={(e) => setManagerBrandInput(e.target.value)}
+                    placeholder="เช่น PENTEL, STAEDTLER"
+                    className="min-w-0 flex-1 rounded-md border border-slate-300 px-3 py-2 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+                  />
+                  <button
+                    type="submit"
+                    className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md bg-blue-700 px-3 py-2 text-xs font-semibold text-white hover:bg-blue-800"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    เพิ่ม
+                  </button>
+                </form>
+
+                <ul className="divide-y divide-slate-100 rounded-md border border-slate-200">
+                  {suggestions.brands.map((brand) => {
+                    const count = usageCounts.brandMap.get(brand) || 0;
+                    const isCustomSaved = customBrands.includes(brand);
+                    return (
+                      <li
+                        key={brand}
+                        className="flex items-center justify-between gap-2 px-3 py-2 text-xs"
+                      >
+                        <div className="min-w-0">
+                          <div className="truncate font-medium text-slate-900">
+                            {brand}
+                          </div>
+                          <div className="font-mono text-[11px] text-slate-500 tabular-nums">
+                            {count > 0
+                              ? `ใช้ใน ${count} รายการ`
+                              : 'พร้อมใช้งาน'}
+                          </div>
+                        </div>
+                        {isCustomSaved && count === 0 && (
+                          <button
+                            type="button"
+                            onClick={() => onRemoveBrand(brand)}
+                            className="shrink-0 rounded p-1 text-slate-400 transition-colors hover:bg-red-50 hover:text-red-600"
+                            title={`ลบแบรนด์ ${brand}`}
+                            aria-label={`ลบแบรนด์ ${brand}`}
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+
+              {/* Categories Column */}
+              <div className="space-y-4 p-5">
+                <div>
+                  <h4 className="text-xs font-semibold text-slate-900">
+                    หมวดหมู่สินค้า (Categories)
+                  </h4>
+                  <p className="mt-0.5 text-[11px] text-slate-500">
+                    ทั้งหมด {suggestions.categories.length} หมวดหมู่
+                  </p>
+                </div>
+
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const trimmed = managerCategoryInput.trim();
+                    if (!trimmed) return;
+                    onAddCategory(trimmed);
+                    setManagerCategoryInput('');
+                  }}
+                  className="flex items-center gap-2"
+                >
+                  <input
+                    type="text"
+                    value={managerCategoryInput}
+                    onChange={(e) => setManagerCategoryInput(e.target.value)}
+                    placeholder="เช่น WRITING, PAPER, MARKER"
+                    className="min-w-0 flex-1 rounded-md border border-slate-300 px-3 py-2 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+                  />
+                  <button
+                    type="submit"
+                    className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md bg-blue-700 px-3 py-2 text-xs font-semibold text-white hover:bg-blue-800"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    เพิ่ม
+                  </button>
+                </form>
+
+                <ul className="divide-y divide-slate-100 rounded-md border border-slate-200">
+                  {suggestions.categories.map((category) => {
+                    const count = usageCounts.categoryMap.get(category) || 0;
+                    const isCustomSaved = customCategories.includes(category);
+                    return (
+                      <li
+                        key={category}
+                        className="flex items-center justify-between gap-2 px-3 py-2 text-xs"
+                      >
+                        <div className="min-w-0">
+                          <div className="truncate font-medium text-slate-900">
+                            {category}
+                          </div>
+                          <div className="font-mono text-[11px] text-slate-500 tabular-nums">
+                            {count > 0
+                              ? `ใช้ใน ${count} รายการ`
+                              : 'พร้อมใช้งาน'}
+                          </div>
+                        </div>
+                        {isCustomSaved && count === 0 && (
+                          <button
+                            type="button"
+                            onClick={() => onRemoveCategory(category)}
+                            className="shrink-0 rounded p-1 text-slate-400 transition-colors hover:bg-red-50 hover:text-red-600"
+                            title={`ลบหมวด ${category}`}
+                            aria-label={`ลบหมวด ${category}`}
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end border-t border-slate-200 bg-slate-50 px-5 py-3 sm:px-6">
+              <button
+                type="button"
+                onClick={() => setIsManagerOpen(false)}
+                className="whitespace-nowrap rounded-md bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800"
+              >
+                เสร็จสิ้น
+              </button>
+            </div>
           </div>
         </div>
       )}

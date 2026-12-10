@@ -646,6 +646,36 @@ export function areNpdListsEqual(a: NpdItem[], b: NpdItem[]): boolean {
   return true;
 }
 
+export function reconcilePulledItemIds(
+  pulled: NpdItem[],
+  existing: NpdItem[]
+): NpdItem[] {
+  const usedIds = new Set<string>();
+  return pulled.map((item) => {
+    const exactMatch = existing.find(
+      (e) =>
+        !usedIds.has(e.id) &&
+        e.description === item.description &&
+        e.itemCode === item.itemCode &&
+        e.brand === item.brand
+    );
+    const descMatch =
+      exactMatch ||
+      existing.find(
+        (e) => !usedIds.has(e.id) && e.description === item.description
+      );
+    const seqMatch =
+      descMatch ||
+      existing.find((e) => !usedIds.has(e.id) && e.seq === item.seq);
+
+    if (seqMatch) {
+      usedIds.add(seqMatch.id);
+      return { ...item, id: seqMatch.id };
+    }
+    return item;
+  });
+}
+
 export function parseCsvToNpdItems(csvText: string): NpdItem[] {
   const rows = parseCsvRows(csvText);
   return parseRowsToNpdItems(rows);

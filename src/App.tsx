@@ -27,6 +27,7 @@ import {
   exportNpdItemsToCsv,
   INITIAL_NPD_ITEMS,
   parseCsvToNpdItems,
+  reconcilePulledItemIds,
 } from './data/initialNpdData';
 import {
   clearCachedToken,
@@ -60,6 +61,11 @@ import { GoogleSignInButton } from './components/GoogleSignInButton';
 
 const ITEMS_STORAGE_KEY = 'npd_2027_items_v1';
 const CONNECTION_STORAGE_KEY = 'npd_2027_sheet_conn_v1';
+const BRANDS_STORAGE_KEY = 'npd_2027_brands_v1';
+const CATEGORIES_STORAGE_KEY = 'npd_2027_categories_v1';
+
+const DEFAULT_BRANDS = ['SAKURA', 'I-PAINT'];
+const DEFAULT_CATEGORIES = ['ART'];
 
 interface NoticeState {
   type: 'success' | 'error';
@@ -96,11 +102,44 @@ export default function App() {
     return null;
   });
 
+  const [customBrands, setCustomBrands] = useState<string[]>(() => {
+    try {
+      const saved = localStorage.getItem(BRANDS_STORAGE_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) {
+          return parsed.filter((x): x is string => typeof x === 'string' && x.trim().length > 0);
+        }
+      }
+    } catch {
+      // ignore invalid storage
+    }
+    return DEFAULT_BRANDS;
+  });
+
+  const [customCategories, setCustomCategories] = useState<string[]>(() => {
+    try {
+      const saved = localStorage.getItem(CATEGORIES_STORAGE_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) {
+          return parsed.filter((x): x is string => typeof x === 'string' && x.trim().length > 0);
+        }
+      }
+    } catch {
+      // ignore invalid storage
+    }
+    return DEFAULT_CATEGORIES;
+  });
+
   const [activeView, setActiveView] = useState<ActiveView>('table');
   const [metricFilter, setMetricFilter] = useState<MetricFilterKey>('all');
   const [brandFilter, setBrandFilter] = useState<string>('ALL');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [updateSelectedId, setUpdateSelectedId] = useState<string | null>(null);
+  const [isUpdateModalOpen, setIsUpdateModalOpen] = useState(false);
+  const [addingSidebarBrand, setAddingSidebarBrand] = useState(false);
+  const [sidebarBrandInput, setSidebarBrandInput] = useState('');
 
   // Drawer State
   const [drawerItem, setDrawerItem] = useState<NpdItem | null>(null);
@@ -139,6 +178,25 @@ export default function App() {
   }, [connection]);
 
   useEffect(() => {
+    try {
+      localStorage.setItem(BRANDS_STORAGE_KEY, JSON.stringify(customBrands));
+    } catch {
+      // ignore quota errors
+    }
+  }, [customBrands]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        CATEGORIES_STORAGE_KEY,
+        JSON.stringify(customCategories)
+      );
+    } catch {
+      // ignore quota errors
+    }
+  }, [customCategories]);
+
+  useEffect(() => {
     const unsubscribe = initAuth(
       (authedUser, token) => {
         setUser(authedUser);
@@ -161,7 +219,8 @@ export default function App() {
   const accessTokenRef = useRef<string | null>(accessToken);
   accessTokenRef.current = accessToken;
   const isEditingBusyRef = useRef<boolean>(false);
-  isEditingBusyRef.current = Boolean(drawerItem) || Boolean(confirmConfig);
+  isEditingBusyRef.current =
+    Boolean(drawerItem) || Boolean(confirmConfig) || isUpdateModalOpen;
   const lastWriteAtRef = useRef<number>(0);
   const lastPullAtRef = useRef<number>(0);
   const pullInFlightRef = useRef<boolean>(false);
@@ -222,17 +281,21 @@ export default function App() {
       });
 
       if (pulledItems.length > 0) {
-        const changed = !areNpdListsEqual(pulledItems, itemsRef.current);
+        const reconciled = reconcilePulledItemIds(
+          pulledItems,
+          itemsRef.current
+        );
+        const changed = !areNpdListsEqual(reconciled, itemsRef.current);
         if (changed) {
-          setItems(pulledItems);
+          setItems(reconciled);
           setNotice({
             type: 'success',
-            message: `อัปเดตข้อมูลล่าสุดจาก Google Sheet (${pulledItems.length} รายการ) แล้ว`,
+            message: `อัปเดตข้อมูลล่าสุดจาก Google Sheet (${reconciled.length} รายการ) แล้ว`,
           });
         } else if (!silent) {
           setNotice({
             type: 'success',
-            message: `ดึงข้อมูลล่าสุดจาก Google Sheet (${pulledItems.length} รายการ) เรียบร้อยแล้ว`,
+            message: `ดึงข้อมูลล่าสุดจาก Google Sheet (${reconciled.length} รายการ) เรียบร้อยแล้ว`,
           });
         }
         setConnection((prev) =>
@@ -291,14 +354,58 @@ export default function App() {
 
   const metrics = useMemo(() => computeMetrics(items), [items]);
 
+  const allBrands = useMemo(() => {
+    const set = new Set<string>(customBrands);
+    items.forEach((item) => {
+      if (item.brand) set.add(item.brand);
+    });
+    return Array.from(set).sort();
+  }, [customBrands, items]);
+
+  const allCategories = useMemo(() => {
+    const set = new Set<string>(customCategories);
+    items.forEach((item) => {
+      if (item.category) set.add(item.category);
+    });
+    return Array.from(set).sort();
+  }, [customCategories, items]);
+
+  const handleAddBrand = (rawBrand: string) => {
+    const trimmed = rawBrand.trim();
+    if (!trimmed) return;
+    setCustomBrands((prev) =>
+      prev.includes(trimmed) ? prev : [...prev, trimmed]
+    );
+  };
+
+  const handleRemoveBrand = (brand: string) => {
+    setCustomBrands((prev) => prev.filter((b) => b !== brand));
+    if (brandFilter === brand) {
+      setBrandFilter('ALL');
+    }
+  };
+
+  const handleAddCategory = (rawCategory: string) => {
+    const trimmed = rawCategory.trim();
+    if (!trimmed) return;
+    setCustomCategories((prev) =>
+      prev.includes(trimmed) ? prev : [...prev, trimmed]
+    );
+  };
+
+  const handleRemoveCategory = (category: string) => {
+    setCustomCategories((prev) => prev.filter((c) => c !== category));
+  };
+
   const brandCounts = useMemo(() => {
     const map = new Map<string, number>();
+    customBrands.forEach((b) => map.set(b, 0));
     items.forEach((item) => {
       const b = item.brand || 'อื่นๆ';
       map.set(b, (map.get(b) || 0) + 1);
     });
     return Array.from(map.entries()).sort((a, b) => b[1] - a[1]);
-  }, [items]);
+  }, [items, customBrands]);
 
   const handleLogin = async () => {
     setIsLoggingIn(true);
@@ -600,11 +707,15 @@ export default function App() {
               `ไม่พบแถวข้อมูลสินค้าในแท็บ "${sheetTitle}" (หากเป็นชีตว่าง สามารถกดปุ่ม "เขียนข้อมูลทับแท็บนี้ (Push)" เพื่อส่งรายการจากแอปขึ้นไปได้เลย)`
             );
           }
+          const reconciled = reconcilePulledItemIds(
+            pulledItems,
+            itemsRef.current
+          );
           const nowLabel = new Date().toLocaleTimeString('th-TH', {
             hour: '2-digit',
             minute: '2-digit',
           });
-          setItems(pulledItems);
+          setItems(reconciled);
           setConnection((prev) => ({
             mode: 'oauth',
             spreadsheetId,
@@ -730,11 +841,15 @@ export default function App() {
               `ไม่พบแถวข้อมูลสินค้าในแท็บ "${result.sheetTitle}" กรุณาตรวจสอบหัวตาราง หรือกด "เขียนข้อมูลปัจจุบันขึ้นแท็บนี้ (Push)" ก่อน`
             );
           }
+          const reconciled = reconcilePulledItemIds(
+            result.items,
+            itemsRef.current
+          );
           const nowLabel = new Date().toLocaleTimeString('th-TH', {
             hour: '2-digit',
             minute: '2-digit',
           });
-          setItems(result.items);
+          setItems(reconciled);
           setConnection((prev) => ({
             mode: 'apps_script',
             appsScriptUrl: scriptUrl,
@@ -855,11 +970,12 @@ export default function App() {
               'ไม่พบรายการสินค้าในแท็บที่ระบุ กรุณาตรวจสอบหัวตารางหรือชื่อแท็บ'
             );
           }
+          const reconciled = reconcilePulledItemIds(pulled, itemsRef.current);
           const nowLabel = new Date().toLocaleTimeString('th-TH', {
             hour: '2-digit',
             minute: '2-digit',
           });
-          setItems(pulled);
+          setItems(reconciled);
           setConnection({
             mode: 'public_csv',
             spreadsheetId,
@@ -1153,9 +1269,50 @@ export default function App() {
           })}
 
           <div className="pt-6">
-            <div className="px-3 pb-2 text-[11px] font-semibold text-slate-400">
-              กรองตามแบรนด์
+            <div className="flex items-center justify-between px-3 pb-2">
+              <span className="text-[11px] font-semibold text-slate-400">
+                กรองตามแบรนด์
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setAddingSidebarBrand((prev) => !prev);
+                  setSidebarBrandInput('');
+                }}
+                className="inline-flex items-center gap-0.5 text-[11px] font-medium text-blue-700 hover:text-blue-800"
+              >
+                <Plus className="h-3 w-3" />
+                เพิ่ม
+              </button>
             </div>
+            {addingSidebarBrand && (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const trimmed = sidebarBrandInput.trim();
+                  if (!trimmed) return;
+                  handleAddBrand(trimmed);
+                  setSidebarBrandInput('');
+                  setAddingSidebarBrand(false);
+                }}
+                className="mb-2 flex items-center gap-1 px-2"
+              >
+                <input
+                  type="text"
+                  autoFocus
+                  value={sidebarBrandInput}
+                  onChange={(e) => setSidebarBrandInput(e.target.value)}
+                  placeholder="ชื่อแบรนด์ใหม่"
+                  className="min-w-0 flex-1 rounded border border-blue-500 px-2 py-1 text-xs text-slate-900 focus:outline-none"
+                />
+                <button
+                  type="submit"
+                  className="shrink-0 rounded bg-blue-700 px-2 py-1 text-[11px] font-semibold text-white hover:bg-blue-800"
+                >
+                  เพิ่ม
+                </button>
+              </form>
+            )}
             <div className="space-y-0.5">
               <button
                 type="button"
@@ -1546,6 +1703,7 @@ export default function App() {
             {activeView === 'table' && (
               <NpdMasterTable
                 items={items}
+                availableBrands={allBrands}
                 metricFilter={metricFilter}
                 brandFilter={brandFilter}
                 onBrandFilterChange={setBrandFilter}
@@ -1564,6 +1722,13 @@ export default function App() {
               connection={connection}
               hasGoogleToken={canPushActiveSheet}
               isSyncing={isSyncing}
+              customBrands={customBrands}
+              customCategories={customCategories}
+              onAddBrand={handleAddBrand}
+              onAddCategory={handleAddCategory}
+              onRemoveBrand={handleRemoveBrand}
+              onRemoveCategory={handleRemoveCategory}
+              onEditingModalChange={setIsUpdateModalOpen}
               onSaveItem={handleSaveFromUpdatePage}
               onRequestDeleteItem={handleRequestDeleteItem}
               onRequestPushToSheet={handleHeaderPush}
@@ -1677,6 +1842,10 @@ export default function App() {
       <NpdItemDrawer
         item={drawerItem}
         isNew={isCreatingNew}
+        availableBrands={allBrands}
+        availableCategories={allCategories}
+        onAddBrand={handleAddBrand}
+        onAddCategory={handleAddCategory}
         onClose={() => {
           setDrawerItem(null);
           setIsCreatingNew(false);
