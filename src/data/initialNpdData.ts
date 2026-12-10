@@ -380,9 +380,27 @@ export function computeMetrics(items: NpdItem[]): NpdMetrics {
 function normalizeTargetMonth(raw: string): string {
   const val = (raw || '').trim();
   if (!val) return '';
-  const match = val.match(/^(\d{4})-(\d{1,2})(?:-\d{1,2})?$/);
-  if (match) {
-    return `${match[1]}-${match[2].padStart(2, '0')}`;
+  const isoMatch = val.match(/^(\d{4})[-/](\d{1,2})(?:[-/]\d{1,2})?$/);
+  if (isoMatch) {
+    return `${isoMatch[1]}-${isoMatch[2].padStart(2, '0')}`;
+  }
+  const monthFirstMatch = val.match(/^(\d{1,2})[-/](\d{4})$/);
+  if (monthFirstMatch) {
+    return `${monthFirstMatch[2]}-${monthFirstMatch[1].padStart(2, '0')}`;
+  }
+  return val;
+}
+
+function normalizeDateInput(raw: string): string {
+  const val = (raw || '').trim();
+  if (!val) return '';
+  const isoMatch = val.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/);
+  if (isoMatch) {
+    return `${isoMatch[1]}-${isoMatch[2].padStart(2, '0')}-${isoMatch[3].padStart(2, '0')}`;
+  }
+  const dmyMatch = val.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$/);
+  if (dmyMatch) {
+    return `${dmyMatch[3]}-${dmyMatch[2].padStart(2, '0')}-${dmyMatch[1].padStart(2, '0')}`;
   }
   return val;
 }
@@ -479,7 +497,7 @@ export function parseRowsToNpdItems(rows: string[][]): NpdItem[] {
       purchaser: (row[10] || '').trim(),
       marketing: (row[11] || '').trim(),
       vendor: (row[12] || '').trim(),
-      processCompleted: (row[13] || '').trim(),
+      processCompleted: normalizeDateInput(row[13] || ''),
       targetLaunch: normalizeTargetMonth(row[14] || ''),
       remarks: (row[15] || '').trim(),
     });

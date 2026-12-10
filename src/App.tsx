@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { User } from 'firebase/auth';
 import {
   CalendarRange,
@@ -6,9 +6,11 @@ import {
   ClipboardEdit,
   ExternalLink,
   FileSpreadsheet,
+  FolderSync,
   Kanban,
   Menu,
   Plus,
+  RefreshCw,
   RotateCcw,
   Table2,
   X,
@@ -33,9 +35,13 @@ import {
   logout,
 } from './services/googleAuth';
 import {
+  AppsScriptInspection,
   createNpdSpreadsheet,
+  readNpdFromAppsScript,
+  readNpdFromPublicSheet,
   readNpdFromSheet,
   SheetsApiError,
+  writeNpdToAppsScript,
   writeNpdToSheet,
 } from './services/googleSheetsService';
 import { NpdKpiStrip, MetricFilterKey } from './components/NpdKpiStrip';
@@ -147,6 +153,102 @@ export default function App() {
     return () => unsubscribe();
   }, []);
 
+  const initialConnectionRef = useRef<SheetConnection | null>(connection);
+
+  useEffect(() => {
+    const conn = initialConnectionRef.current;
+    if (!conn || conn.autoPullOnLoad === false) return;
+
+    let cancelled = false;
+    const runInitialPull = async () => {
+      if (conn.mode === 'apps_script' && conn.appsScriptUrl) {
+        setIsSyncing(true);
+        try {
+          const result = await readNpdFromAppsScript(
+            conn.appsScriptUrl,
+            conn.sheetTitle
+          );
+          if (cancelled) return;
+          if (result.items.length > 0) {
+            const nowLabel = new Date().toLocaleTimeString('th-TH', {
+              hour: '2-digit',
+              minute: '2-digit',
+            });
+            setItems(result.items);
+            setConnection((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    spreadsheetId: result.spreadsheetId,
+                    spreadsheetTitle: result.spreadsheetTitle,
+                    spreadsheetUrl: result.spreadsheetUrl,
+                    sheetTitle: result.sheetTitle,
+                    lastSyncedAt: nowLabel,
+                  }
+                : prev
+            );
+            setNotice({
+              type: 'success',
+              message: `ดึงข้อมูลล่าสุดจาก "${result.spreadsheetTitle}" (${result.items.length} รายการ) อัตโนมัติแล้ว`,
+            });
+          }
+        } catch (err) {
+          if (!cancelled) {
+            setNotice({
+              type: 'error',
+              message:
+                err instanceof Error
+                  ? `ดึงข้อมูลอัตโนมัติไม่สำเร็จ: ${err.message}`
+                  : 'ไม่สามารถดึงข้อมูลอัตโนมัติจาก Google Sheet ได้',
+            });
+          }
+        } finally {
+          if (!cancelled) setIsSyncing(false);
+        }
+      } else if (conn.mode === 'public_csv' && conn.spreadsheetId) {
+        setIsSyncing(true);
+        try {
+          const pulled = await readNpdFromPublicSheet(
+            conn.spreadsheetId,
+            conn.sheetTitle
+          );
+          if (cancelled) return;
+          if (pulled.length > 0) {
+            const nowLabel = new Date().toLocaleTimeString('th-TH', {
+              hour: '2-digit',
+              minute: '2-digit',
+            });
+            setItems(pulled);
+            setConnection((prev) =>
+              prev ? { ...prev, lastSyncedAt: nowLabel } : prev
+            );
+            setNotice({
+              type: 'success',
+              message: `ดึงข้อมูลล่าสุดจาก Google Sheet (${pulled.length} รายการ) อัตโนมัติแล้ว`,
+            });
+          }
+        } catch (err) {
+          if (!cancelled) {
+            setNotice({
+              type: 'error',
+              message:
+                err instanceof Error
+                  ? `ดึงข้อมูลอัตโนมัติไม่สำเร็จ: ${err.message}`
+                  : 'ไม่สามารถดึงข้อมูลอัตโนมัติจาก Google Sheet ได้',
+            });
+          }
+        } finally {
+          if (!cancelled) setIsSyncing(false);
+        }
+      }
+    };
+
+    runInitialPull();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   useEffect(() => {
     if (!notice || notice.type === 'error' || notice.linkUrl) return;
     const timer = window.setTimeout(() => {
@@ -170,7 +272,7 @@ export default function App() {
     setIsLoggingIn(true);
     setNotice(null);
     try {
-      const result = await googleSignIn();
+      const result = await googleSignIn(user?.email || undefined);
       setUser(result.user);
       setAccessToken(result.accessToken);
       setNeedsAuth(false);
@@ -213,52 +315,123 @@ export default function App() {
     });
   };
 
+  const syncQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const syncSeqRef = useRef<number>(0);
+
+  const syncViaAppsScriptIfEnabled = (
+    nextItems: NpdItem[],
+    successPrefix?: string
+  ) => {
+    if (
+      connection?.mode !== 'apps_script' ||
+      !connection.autoSyncOnEdit ||
+      !connection.appsScriptUrl
+    ) {
+      return;
+    }
+
+    const scriptUrl = connection.appsScriptUrl;
+    const sheetTitle = connection.sheetTitle;
+    const reqSeq = ++syncSeqRef.current;
+
+    syncQueueRef.current = syncQueueRef.current
+      .catch(() => undefined)
+      .then(async () => {
+        setIsSyncing(true);
+        try {
+          const synced = await writeNpdToAppsScript(
+            scriptUrl,
+            sheetTitle,
+            nextItems
+          );
+          const nowLabel = new Date().toLocaleTimeString('th-TH', {
+            hour: '2-digit',
+            minute: '2-digit',
+          });
+          setConnection((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  spreadsheetId: synced.spreadsheetId,
+                  spreadsheetTitle: synced.spreadsheetTitle,
+                  spreadsheetUrl: synced.spreadsheetUrl,
+                  sheetTitle: synced.sheetTitle,
+                  lastSyncedAt: nowLabel,
+                }
+              : prev
+          );
+          if (reqSeq === syncSeqRef.current && successPrefix) {
+            setNotice({
+              type: 'success',
+              message: `${successPrefix} และซิงค์ขึ้น Google Sheet อัตโนมัติแล้ว`,
+            });
+          }
+        } catch (err) {
+          if (reqSeq === syncSeqRef.current) {
+            setNotice({
+              type: 'error',
+              message:
+                err instanceof Error
+                  ? `บันทึกในแอปแล้ว แต่ซิงค์อัตโนมัติไม่สำเร็จ: ${err.message}`
+                  : 'บันทึกในแอปแล้ว แต่ไม่สามารถซิงค์ขึ้น Sheet อัตโนมัติได้',
+            });
+          }
+        } finally {
+          if (reqSeq === syncSeqRef.current) {
+            setIsSyncing(false);
+          }
+        }
+      });
+  };
+
   const handleStatusChange = (id: string, status: NpdStatus) => {
-    setItems((prev) =>
-      prev.map((item) => (item.id === id ? { ...item, status } : item))
+    const nextItems = items.map((item) =>
+      item.id === id ? { ...item, status } : item
     );
+    setItems(nextItems);
+    void syncViaAppsScriptIfEnabled(nextItems, 'อัปเดตสถานะแล้ว');
   };
 
   const handleSaveItem = (savedItem: NpdItem) => {
+    let nextItems: NpdItem[];
+    let msg: string;
     if (isCreatingNew) {
-      setItems((prev) =>
-        [...prev, savedItem].map((item, idx) => ({ ...item, seq: idx + 1 }))
-      );
-      setNotice({
-        type: 'success',
-        message: `เพิ่มรายการ "${savedItem.description}" เรียบร้อยแล้ว`,
-      });
+      nextItems = [...items, savedItem].map((item, idx) => ({
+        ...item,
+        seq: idx + 1,
+      }));
+      msg = `เพิ่มรายการ "${savedItem.description}" เรียบร้อยแล้ว`;
     } else {
-      setItems((prev) =>
-        prev.map((item) => (item.id === savedItem.id ? savedItem : item))
+      nextItems = items.map((item) =>
+        item.id === savedItem.id ? savedItem : item
       );
-      setNotice({
-        type: 'success',
-        message: `บันทึกรายการ "${savedItem.description}" เรียบร้อยแล้ว`,
-      });
+      msg = `บันทึกรายการ "${savedItem.description}" เรียบร้อยแล้ว`;
     }
+    setItems(nextItems);
+    setNotice({ type: 'success', message: msg });
     setDrawerItem(null);
     setIsCreatingNew(false);
+    void syncViaAppsScriptIfEnabled(nextItems, msg);
   };
 
   const handleSaveFromUpdatePage = (savedItem: NpdItem, isNew: boolean) => {
+    let nextItems: NpdItem[];
+    let msg: string;
     if (isNew) {
-      setItems((prev) =>
-        [...prev, savedItem].map((item, idx) => ({ ...item, seq: idx + 1 }))
-      );
-      setNotice({
-        type: 'success',
-        message: `เพิ่มรายการ "${savedItem.description}" เรียบร้อยแล้ว`,
-      });
+      nextItems = [...items, savedItem].map((item, idx) => ({
+        ...item,
+        seq: idx + 1,
+      }));
+      msg = `เพิ่มรายการ "${savedItem.description}" เรียบร้อยแล้ว`;
     } else {
-      setItems((prev) =>
-        prev.map((item) => (item.id === savedItem.id ? savedItem : item))
+      nextItems = items.map((item) =>
+        item.id === savedItem.id ? savedItem : item
       );
-      setNotice({
-        type: 'success',
-        message: `อัปเดตรายการ "${savedItem.description}" เรียบร้อยแล้ว`,
-      });
+      msg = `อัปเดตรายการ "${savedItem.description}" เรียบร้อยแล้ว`;
     }
+    setItems(nextItems);
+    setNotice({ type: 'success', message: msg });
+    void syncViaAppsScriptIfEnabled(nextItems, msg);
   };
 
   const handleRequestDeleteItem = (target: NpdItem) => {
@@ -272,18 +445,19 @@ export default function App() {
       confirmLabel: 'ยืนยันการลบ',
       tone: 'danger',
       onConfirm: () => {
-        setItems((prev) =>
-          prev
-            .filter((i) => i.id !== target.id)
-            .map((item, idx) => ({ ...item, seq: idx + 1 }))
-        );
+        const nextItems = items
+          .filter((i) => i.id !== target.id)
+          .map((item, idx) => ({ ...item, seq: idx + 1 }));
+        setItems(nextItems);
         setDrawerItem(null);
         setIsCreatingNew(false);
         setConfirmConfig(null);
+        const msg = `ลบรายการ "${target.description}" ออกจากตารางแล้ว`;
         setNotice({
           type: 'success',
-          message: `ลบรายการ "${target.description}" ออกจากตารางแล้ว`,
+          message: msg,
         });
+        void syncViaAppsScriptIfEnabled(nextItems, msg);
       },
     });
   };
@@ -446,6 +620,7 @@ export default function App() {
             minute: '2-digit',
           });
           setConnection({
+            mode: 'oauth',
             spreadsheetId,
             spreadsheetTitle,
             sheetTitle,
@@ -475,6 +650,235 @@ export default function App() {
         } finally {
           setIsSyncing(false);
         }
+      },
+    });
+  };
+
+  const handleRequestPullFromAppsScript = (
+    scriptUrl: string,
+    sheetTitle: string,
+    _preInspection?: AppsScriptInspection
+  ) => {
+    setConfirmConfig({
+      title: 'ยืนยันการดึงข้อมูลผ่าน Apps Script',
+      description:
+        'การดึงข้อมูลจาก Google Sheet จะนำรายการล่าสุดจากแท็บที่เลือกมาแทนที่ข้อมูลในเว็บแอป และเปิดการดึงข้อมูลอัตโนมัติเมื่อเปิดแอป',
+      details: [
+        `แท็บต้นทาง: ${sheetTitle}`,
+        `ข้อมูลในแอปปัจจุบัน (${items.length} รายการ) จะถูกอัปเดตตาม Sheet`,
+      ],
+      confirmLabel: 'ดึงข้อมูลมาแสดง',
+      onConfirm: async () => {
+        setIsSyncing(true);
+        try {
+          const result = await readNpdFromAppsScript(scriptUrl, sheetTitle);
+          if (result.items.length === 0) {
+            throw new Error(
+              `ไม่พบแถวข้อมูลสินค้าในแท็บ "${result.sheetTitle}" กรุณาตรวจสอบหัวตาราง หรือกด "เขียนข้อมูลปัจจุบันขึ้นแท็บนี้ (Push)" ก่อน`
+            );
+          }
+          const nowLabel = new Date().toLocaleTimeString('th-TH', {
+            hour: '2-digit',
+            minute: '2-digit',
+          });
+          setItems(result.items);
+          setConnection((prev) => ({
+            mode: 'apps_script',
+            appsScriptUrl: scriptUrl,
+            spreadsheetId: result.spreadsheetId,
+            spreadsheetTitle: result.spreadsheetTitle,
+            sheetTitle: result.sheetTitle,
+            spreadsheetUrl: result.spreadsheetUrl,
+            autoPullOnLoad: prev?.autoPullOnLoad ?? true,
+            autoSyncOnEdit: prev?.autoSyncOnEdit ?? false,
+            lastSyncedAt: nowLabel,
+          }));
+          setConfirmConfig(null);
+          setNotice({
+            type: 'success',
+            message: `ดึงข้อมูลจาก "${result.spreadsheetTitle}" (${result.sheetTitle}) จำนวน ${result.items.length} รายการสำเร็จ`,
+          });
+        } catch (err) {
+          setConfirmConfig(null);
+          setNotice({
+            type: 'error',
+            message:
+              err instanceof Error
+                ? err.message
+                : 'ไม่สามารถดึงข้อมูลผ่าน Apps Script ได้',
+          });
+        } finally {
+          setIsSyncing(false);
+        }
+      },
+    });
+  };
+
+  const handleRequestPushToAppsScript = (
+    scriptUrl: string,
+    spreadsheetId: string,
+    spreadsheetTitle: string,
+    sheetTitle: string,
+    spreadsheetUrl: string
+  ) => {
+    setConfirmConfig({
+      title: 'ยืนยันการอัปเดตข้อมูลขึ้น Google Sheet',
+      description:
+        'ระบบจะล้างข้อมูลเดิมในช่วง A1:P500 ของแท็บที่เลือกผ่าน Apps Script และเขียนข้อมูลแผนสินค้า 2027 ปัจจุบันลงไปแทนที่ (ไม่ต้องล็อคอิน)',
+      details: [
+        `ไฟล์ปลายทาง: ${spreadsheetTitle}`,
+        `แท็บปลายทาง: ${sheetTitle}`,
+        `จำนวนรายการที่จะอัปเดต: ${items.length} รายการ`,
+      ],
+      confirmLabel: 'อัปเดตขึ้น Sheet',
+      onConfirm: async () => {
+        setIsSyncing(true);
+        try {
+          const synced = await writeNpdToAppsScript(
+            scriptUrl,
+            sheetTitle,
+            items
+          );
+          const nowLabel = new Date().toLocaleTimeString('th-TH', {
+            hour: '2-digit',
+            minute: '2-digit',
+          });
+          setConnection((prev) => ({
+            mode: 'apps_script',
+            appsScriptUrl: scriptUrl,
+            spreadsheetId: synced.spreadsheetId || spreadsheetId,
+            spreadsheetTitle: synced.spreadsheetTitle || spreadsheetTitle,
+            sheetTitle: synced.sheetTitle || sheetTitle,
+            spreadsheetUrl: synced.spreadsheetUrl || spreadsheetUrl,
+            autoPullOnLoad: prev?.autoPullOnLoad ?? true,
+            autoSyncOnEdit: prev?.autoSyncOnEdit ?? false,
+            lastSyncedAt: nowLabel,
+          }));
+          setConfirmConfig(null);
+          setNotice({
+            type: 'success',
+            message: `อัปเดตข้อมูล ${items.length} รายการขึ้น "${synced.spreadsheetTitle}" (${synced.sheetTitle}) สำเร็จ`,
+            linkUrl: synced.spreadsheetUrl || spreadsheetUrl,
+            linkLabel: 'เปิดสเปรดชีต',
+          });
+        } catch (err) {
+          setConfirmConfig(null);
+          setNotice({
+            type: 'error',
+            message:
+              err instanceof Error
+                ? err.message
+                : 'ไม่สามารถอัปเดตข้อมูลผ่าน Apps Script ได้',
+          });
+        } finally {
+          setIsSyncing(false);
+        }
+      },
+    });
+  };
+
+  const handleRequestConnectPublicSheet = (
+    spreadsheetId: string,
+    sheetTitle: string
+  ) => {
+    setConfirmConfig({
+      title: 'ยืนยันการดึงข้อมูลจากลิงก์แชร์สาธารณะ',
+      description:
+        'ระบบจะดึงข้อมูลล่าสุดจาก Google Sheet ที่เปิดแชร์สาธารณะมาแสดงในเว็บแอป (ไม่ต้องล็อคอิน)',
+      details: [
+        `Spreadsheet ID: ${spreadsheetId}`,
+        `แท็บ: ${sheetTitle || '(แท็บแรกของไฟล์)'}`,
+        `ข้อมูลปัจจุบันในแอป (${items.length} รายการ) จะถูกแทนที่ด้วยข้อมูลจาก Sheet`,
+      ],
+      confirmLabel: 'ดึงข้อมูลและเชื่อมต่อ',
+      onConfirm: async () => {
+        setIsSyncing(true);
+        try {
+          const pulled = await readNpdFromPublicSheet(spreadsheetId, sheetTitle);
+          if (pulled.length === 0) {
+            throw new Error(
+              'ไม่พบรายการสินค้าในแท็บที่ระบุ กรุณาตรวจสอบหัวตารางหรือชื่อแท็บ'
+            );
+          }
+          const nowLabel = new Date().toLocaleTimeString('th-TH', {
+            hour: '2-digit',
+            minute: '2-digit',
+          });
+          setItems(pulled);
+          setConnection({
+            mode: 'public_csv',
+            spreadsheetId,
+            spreadsheetTitle: `Google Sheet (${spreadsheetId.slice(0, 8)}...)`,
+            sheetTitle,
+            spreadsheetUrl: `https://docs.google.com/spreadsheets/d/${spreadsheetId}/edit`,
+            autoPullOnLoad: true,
+            autoSyncOnEdit: false,
+            lastSyncedAt: nowLabel,
+          });
+          setConfirmConfig(null);
+          setNotice({
+            type: 'success',
+            message: `ดึงข้อมูลจากลิงก์ Google Sheet จำนวน ${pulled.length} รายการสำเร็จ`,
+          });
+        } catch (err) {
+          setConfirmConfig(null);
+          setNotice({
+            type: 'error',
+            message:
+              err instanceof Error
+                ? err.message
+                : 'ไม่สามารถดึงข้อมูลจากลิงก์นี้ได้',
+          });
+        } finally {
+          setIsSyncing(false);
+        }
+      },
+    });
+  };
+
+  const handleToggleAutoPull = (enabled: boolean) => {
+    setConnection((prev) =>
+      prev ? { ...prev, autoPullOnLoad: enabled } : prev
+    );
+    setNotice({
+      type: 'success',
+      message: enabled
+        ? 'เปิดการดึงข้อมูลอัตโนมัติเมื่อเปิดเว็บแอปแล้ว'
+        : 'ปิดการดึงข้อมูลอัตโนมัติเมื่อเปิดเว็บแอปแล้ว',
+    });
+  };
+
+  const handleRequestToggleAutoSync = (enabled: boolean) => {
+    if (!enabled) {
+      setConnection((prev) =>
+        prev ? { ...prev, autoSyncOnEdit: false } : prev
+      );
+      setNotice({
+        type: 'success',
+        message: 'ปิดการซิงค์ขึ้น Google Sheet อัตโนมัติแล้ว',
+      });
+      return;
+    }
+
+    setConfirmConfig({
+      title: 'เปิดการซิงค์ขึ้น Google Sheet อัตโนมัติ',
+      description:
+        'เมื่อเปิดใช้งาน ทุกครั้งที่คุณเพิ่ม แก้ไข เปลี่ยนสถานะ หรือลบรายการ ระบบจะอัปเดตข้อมูลชุดล่าสุดขึ้น Google Sheet ผ่าน Apps Script โดยอัตโนมัติทันที',
+      details: [
+        `ไฟล์: ${connection?.spreadsheetTitle || '-'}`,
+        `แท็บ: ${connection?.sheetTitle || '-'}`,
+      ],
+      confirmLabel: 'เปิดการซิงค์อัตโนมัติ',
+      onConfirm: () => {
+        setConnection((prev) =>
+          prev ? { ...prev, autoSyncOnEdit: true } : prev
+        );
+        setConfirmConfig(null);
+        setNotice({
+          type: 'success',
+          message:
+            'เปิดการอัปเดตขึ้น Google Sheet อัตโนมัติเมื่อมีการแก้ไขแล้ว',
+        });
       },
     });
   };
@@ -560,7 +964,7 @@ export default function App() {
     setIsCreatingNew(true);
     setDrawerItem({
       ...sourceItem,
-      id: `npd-${Date.now()}`,
+      id: `npd-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       seq: items.length + 1,
       itemCode: '',
       description: `${sourceItem.description} (สำเนา)`,
@@ -598,6 +1002,60 @@ export default function App() {
 
   const showOverviewChrome =
     activeView === 'table' || activeView === 'roadmap' || activeView === 'board';
+
+  const isAppsScriptConnected = Boolean(
+    connection?.mode === 'apps_script' && connection.appsScriptUrl
+  );
+  const isPublicCsvConnected = Boolean(
+    connection?.mode === 'public_csv' && connection.spreadsheetId
+  );
+  const isZeroLoginConnected = isAppsScriptConnected || isPublicCsvConnected;
+  const canPushActiveSheet = Boolean(
+    connection &&
+      (isAppsScriptConnected || (connection.mode !== 'public_csv' && accessToken))
+  );
+
+  const handleHeaderPull = () => {
+    if (!connection) return;
+    if (isAppsScriptConnected && connection.appsScriptUrl) {
+      handleRequestPullFromAppsScript(
+        connection.appsScriptUrl,
+        connection.sheetTitle
+      );
+    } else if (isPublicCsvConnected) {
+      handleRequestConnectPublicSheet(
+        connection.spreadsheetId,
+        connection.sheetTitle
+      );
+    } else if (accessToken) {
+      handleRequestPullFromSheet(
+        connection.spreadsheetId,
+        connection.spreadsheetTitle,
+        connection.sheetTitle,
+        connection.spreadsheetUrl
+      );
+    }
+  };
+
+  const handleHeaderPush = () => {
+    if (!connection) return;
+    if (isAppsScriptConnected && connection.appsScriptUrl) {
+      handleRequestPushToAppsScript(
+        connection.appsScriptUrl,
+        connection.spreadsheetId,
+        connection.spreadsheetTitle,
+        connection.sheetTitle,
+        connection.spreadsheetUrl
+      );
+    } else {
+      handleRequestPushToSheet(
+        connection.spreadsheetId,
+        connection.spreadsheetTitle,
+        connection.sheetTitle,
+        connection.spreadsheetUrl
+      );
+    }
+  };
 
   return (
     <div className="flex h-dvh flex-col overflow-hidden bg-slate-50 text-slate-900 lg:flex-row">
@@ -774,7 +1232,16 @@ export default function App() {
               })}
             </nav>
             <div className="space-y-3 border-t border-slate-200 p-4">
-              {needsAuth || !accessToken ? (
+              {isZeroLoginConnected && connection ? (
+                <div className="space-y-1 text-xs text-slate-600">
+                  <div className="truncate font-semibold text-slate-900">
+                    {connection.spreadsheetTitle}
+                  </div>
+                  <div className="text-[11px] text-slate-500">
+                    ซิงค์อัตโนมัติ (ไม่ต้องล็อคอิน)
+                  </div>
+                </div>
+              ) : needsAuth || !accessToken ? (
                 <GoogleSignInButton
                   onClick={() => {
                     setMobileMenuOpen(false);
@@ -833,9 +1300,74 @@ export default function App() {
             </div>
           </div>
 
-          <div className="flex shrink-0 items-center gap-2.5">
-            {needsAuth || !accessToken ? (
-              <div className="hidden sm:block">
+          <div className="flex shrink-0 items-center gap-2">
+            {isZeroLoginConnected && connection ? (
+              <>
+                <div className="flex items-center gap-1.5 sm:hidden">
+                  <button
+                    type="button"
+                    disabled={isSyncing}
+                    onClick={handleHeaderPull}
+                    aria-label="ดึงข้อมูลล่าสุดจาก Google Sheet"
+                    title="ดึงข้อมูลล่าสุด"
+                    className="inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white p-2 text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                  >
+                    <RefreshCw
+                      className={`h-4 w-4 text-blue-700 ${
+                        isSyncing ? 'animate-spin' : ''
+                      }`}
+                    />
+                  </button>
+                  {isAppsScriptConnected && (
+                    <button
+                      type="button"
+                      disabled={isSyncing}
+                      onClick={handleHeaderPush}
+                      aria-label="อัปเดตขึ้น Google Sheet"
+                      title="อัปเดตขึ้น Sheet"
+                      className="inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white p-2 text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                    >
+                      <FolderSync className="h-4 w-4 text-emerald-700" />
+                    </button>
+                  )}
+                </div>
+                <div className="hidden items-center gap-2 sm:flex">
+                  <button
+                    type="button"
+                    disabled={isSyncing}
+                    onClick={handleHeaderPull}
+                    className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-50"
+                  >
+                    <RefreshCw
+                      className={`h-3.5 w-3.5 text-blue-700 ${
+                        isSyncing ? 'animate-spin' : ''
+                      }`}
+                    />
+                    ดึงข้อมูลล่าสุด
+                  </button>
+                  {isAppsScriptConnected && (
+                    <button
+                      type="button"
+                      disabled={isSyncing}
+                      onClick={handleHeaderPush}
+                      className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-50"
+                    >
+                      <FolderSync className="h-3.5 w-3.5 text-emerald-700" />
+                      อัปเดตขึ้น Sheet
+                    </button>
+                  )}
+                </div>
+              </>
+            ) : needsAuth || !accessToken ? (
+              <div className="hidden items-center gap-2 sm:flex">
+                <button
+                  type="button"
+                  onClick={() => setActiveView('sheets')}
+                  className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50"
+                >
+                  <FileSpreadsheet className="h-3.5 w-3.5 text-blue-700" />
+                  ซิงค์ไม่ต้องล็อคอิน
+                </button>
                 <GoogleSignInButton
                   onClick={handleLogin}
                   disabled={isLoggingIn}
@@ -843,22 +1375,56 @@ export default function App() {
                 />
               </div>
             ) : connection ? (
-              <button
-                type="button"
-                disabled={isSyncing}
-                onClick={() =>
-                  handleRequestPushToSheet(
-                    connection.spreadsheetId,
-                    connection.spreadsheetTitle,
-                    connection.sheetTitle,
-                    connection.spreadsheetUrl
-                  )
-                }
-                className="hidden items-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 sm:inline-flex"
-              >
-                <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-700" />
-                ซิงค์ขึ้น Sheet
-              </button>
+              <>
+                <div className="flex items-center gap-1.5 sm:hidden">
+                  <button
+                    type="button"
+                    disabled={isSyncing}
+                    onClick={handleHeaderPull}
+                    aria-label="ดึงข้อมูลล่าสุด"
+                    className="inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white p-2 text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                  >
+                    <RefreshCw
+                      className={`h-4 w-4 text-blue-700 ${
+                        isSyncing ? 'animate-spin' : ''
+                      }`}
+                    />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isSyncing}
+                    onClick={handleHeaderPush}
+                    aria-label="ซิงค์ขึ้น Sheet"
+                    className="inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white p-2 text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                  >
+                    <FileSpreadsheet className="h-4 w-4 text-emerald-700" />
+                  </button>
+                </div>
+                <div className="hidden items-center gap-2 sm:flex">
+                  <button
+                    type="button"
+                    disabled={isSyncing}
+                    onClick={handleHeaderPull}
+                    className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-50"
+                  >
+                    <RefreshCw
+                      className={`h-3.5 w-3.5 text-blue-700 ${
+                        isSyncing ? 'animate-spin' : ''
+                      }`}
+                    />
+                    ดึงข้อมูลล่าสุด
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isSyncing}
+                    onClick={handleHeaderPush}
+                    className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-50"
+                  >
+                    <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-700" />
+                    ซิงค์ขึ้น Sheet
+                  </button>
+                </div>
+              </>
             ) : (
               <button
                 type="button"
@@ -939,20 +1505,11 @@ export default function App() {
               initialSelectedId={updateSelectedId}
               onConsumeInitialSelection={() => setUpdateSelectedId(null)}
               connection={connection}
-              hasGoogleToken={Boolean(accessToken)}
+              hasGoogleToken={canPushActiveSheet}
               isSyncing={isSyncing}
               onSaveItem={handleSaveFromUpdatePage}
               onRequestDeleteItem={handleRequestDeleteItem}
-              onRequestPushToSheet={() => {
-                if (connection) {
-                  handleRequestPushToSheet(
-                    connection.spreadsheetId,
-                    connection.spreadsheetTitle,
-                    connection.sheetTitle,
-                    connection.spreadsheetUrl
-                  );
-                }
-              }}
+              onRequestPushToSheet={handleHeaderPush}
             />
           )}
 
@@ -983,6 +1540,11 @@ export default function App() {
               onRequestCreateSheet={handleRequestCreateSheet}
               onRequestPullFromSheet={handleRequestPullFromSheet}
               onRequestPushToSheet={handleRequestPushToSheet}
+              onRequestPullFromAppsScript={handleRequestPullFromAppsScript}
+              onRequestPushToAppsScript={handleRequestPushToAppsScript}
+              onRequestConnectPublicSheet={handleRequestConnectPublicSheet}
+              onToggleAutoPull={handleToggleAutoPull}
+              onRequestToggleAutoSync={handleRequestToggleAutoSync}
               onExportCsv={handleExportCsv}
               onRequestImportCsv={handleRequestImportCsv}
               onDisconnectSheet={handleDisconnectSheet}

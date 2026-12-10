@@ -39,11 +39,17 @@ export interface SheetTabInfo {
   title: string;
 }
 
+export type ConnectionMode = 'oauth' | 'apps_script' | 'public_csv';
+
 export interface SheetConnection {
+  mode?: ConnectionMode;
   spreadsheetId: string;
   spreadsheetTitle: string;
   sheetTitle: string;
   spreadsheetUrl: string;
+  appsScriptUrl?: string;
+  autoPullOnLoad?: boolean;
+  autoSyncOnEdit?: boolean;
   lastSyncedAt: string | null;
 }
 

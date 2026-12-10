@@ -1,6 +1,7 @@
 import { NpdItem, SheetTabInfo } from '../types/npd';
 import {
   buildStructuredSheetRows,
+  parseCsvToNpdItems,
   parseRowsToNpdItems,
 } from '../data/initialNpdData';
 
@@ -108,7 +109,7 @@ export async function readNpdFromSheet(
   sheetTitle: string
 ): Promise<NpdItem[]> {
   const escapedTitle = sheetTitle.replace(/'/g, "''");
-  const range = `'${escapedTitle}'!A1:P500`;
+  const range = `'${escapedTitle}'!A1:P1000`;
   const data = await sheetsFetch<{ values?: string[][] }>(
     `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(
       spreadsheetId
@@ -230,7 +231,7 @@ export async function writeNpdToSheet(
   items: NpdItem[]
 ): Promise<void> {
   const escapedTitle = sheetTitle.replace(/'/g, "''");
-  const clearRange = `'${escapedTitle}'!A1:P500`;
+  const clearRange = `'${escapedTitle}'!A1:P1000`;
 
   // Clear existing range first so removed items don't leave trailing rows
   await sheetsFetch(
@@ -258,4 +259,252 @@ export async function writeNpdToSheet(
       }),
     }
   );
+}
+
+export const APPS_SCRIPT_CODE = `function doGet(e) {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var reqSheet = e && e.parameter && e.parameter.sheet ? e.parameter.sheet : '';
+  var sheet = reqSheet ? ss.getSheetByName(reqSheet) : ss.getSheets()[0];
+  if (!sheet) sheet = ss.getSheets()[0];
+
+  var lastRow = Math.max(sheet.getLastRow(), 1);
+  var values = sheet.getRange(1, 1, lastRow, 16).getDisplayValues();
+  var sheets = ss.getSheets().map(function (s) {
+    return { sheetId: s.getSheetId(), title: s.getName() };
+  });
+
+  return ContentService.createTextOutput(JSON.stringify({
+    ok: true,
+    spreadsheetId: ss.getId(),
+    spreadsheetTitle: ss.getName(),
+    spreadsheetUrl: ss.getUrl(),
+    sheetTitle: sheet.getName(),
+    sheets: sheets,
+    values: values
+  })).setMimeType(ContentService.MimeType.JSON);
+}
+
+function doPost(e) {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var payload = JSON.parse((e && e.postData && e.postData.contents) ? e.postData.contents : '{}');
+  var sheet = payload.sheetTitle ? ss.getSheetByName(payload.sheetTitle) : ss.getSheets()[0];
+  if (!sheet) sheet = ss.getSheets()[0];
+
+  var rows = Array.isArray(payload.values) ? payload.values : [];
+  var clearRows = Math.max(sheet.getLastRow(), rows.length, 500);
+  sheet.getRange(1, 1, clearRows, 16).clearContent();
+
+  if (rows.length > 0) {
+    var normalized = rows.map(function (r) {
+      var arr = Array.isArray(r) ? r.slice(0, 16) : [];
+      while (arr.length < 16) arr.push('');
+      return arr;
+    });
+    sheet.getRange(1, 1, normalized.length, 16).setValues(normalized);
+  }
+
+  return ContentService.createTextOutput(JSON.stringify({
+    ok: true,
+    spreadsheetId: ss.getId(),
+    spreadsheetTitle: ss.getName(),
+    spreadsheetUrl: ss.getUrl(),
+    sheetTitle: sheet.getName(),
+    updatedRows: rows.length
+  })).setMimeType(ContentService.MimeType.JSON);
+}`;
+
+export function isValidAppsScriptUrl(url: string): boolean {
+  const trimmed = url.trim();
+  return /^https:\/\/script\.google\.com\/macros\/(?:u\/\d+\/)?s\/[a-zA-Z0-9_-]+\/exec(?:\?.*)?$/i.test(
+    trimmed
+  );
+}
+
+interface AppsScriptGetResponse {
+  ok?: boolean;
+  error?: string;
+  spreadsheetId?: string;
+  spreadsheetTitle?: string;
+  spreadsheetUrl?: string;
+  sheetTitle?: string;
+  sheets?: SheetTabInfo[];
+  values?: string[][];
+}
+
+export interface AppsScriptInspection {
+  spreadsheetId: string;
+  spreadsheetTitle: string;
+  spreadsheetUrl: string;
+  sheetTitle: string;
+  sheets: SheetTabInfo[];
+  items: NpdItem[];
+}
+
+export async function inspectAppsScriptConnection(
+  scriptUrl: string,
+  preferredSheet?: string
+): Promise<AppsScriptInspection> {
+  const cleanUrl = scriptUrl.trim();
+  if (!isValidAppsScriptUrl(cleanUrl)) {
+    throw new Error(
+      'รูปแบบ Web App URL ไม่ถูกต้อง กรุณาวางลิงก์ที่ลงท้ายด้วย /exec จากหน้า Deploy ของ Apps Script'
+    );
+  }
+
+  const targetUrl = preferredSheet
+    ? `${cleanUrl}${cleanUrl.includes('?') ? '&' : '?'}sheet=${encodeURIComponent(
+        preferredSheet
+      )}`
+    : cleanUrl;
+
+  let res: Response;
+  try {
+    res = await fetch(targetUrl, { method: 'GET' });
+  } catch {
+    throw new Error(
+      'ไม่สามารถเชื่อมต่อ Web App URL ได้ กรุณาตรวจสอบว่า Deploy เป็น "Web app" และตั้ง Who has access เป็น "Anyone"'
+    );
+  }
+
+  const text = await res.text();
+  if (!res.ok || text.trim().startsWith('<')) {
+    throw new Error(
+      'ลิงก์ Apps Script ยังไม่เปิดสาธารณะ กรุณาตั้งค่า Who has access เป็น "Anyone" (ทุกคน) แล้วคัดลอก URL ใหม่'
+    );
+  }
+
+  let data: AppsScriptGetResponse;
+  try {
+    data = JSON.parse(text) as AppsScriptGetResponse;
+  } catch {
+    throw new Error('ข้อมูลตอบกลับจาก Apps Script ไม่ใช่รูปแบบ JSON ที่ถูกต้อง');
+  }
+
+  if (!data.ok) {
+    throw new Error(data.error || 'Apps Script แจ้งข้อผิดพลาดในการอ่านข้อมูล');
+  }
+
+  const spreadsheetId = data.spreadsheetId || 'apps-script-sheet';
+  const sheetTitle = data.sheetTitle || data.sheets?.[0]?.title || 'Sheet1';
+  return {
+    spreadsheetId,
+    spreadsheetTitle: data.spreadsheetTitle || 'Google Sheet (Apps Script)',
+    spreadsheetUrl:
+      data.spreadsheetUrl ||
+      (spreadsheetId !== 'apps-script-sheet'
+        ? `https://docs.google.com/spreadsheets/d/${spreadsheetId}/edit`
+        : cleanUrl),
+    sheetTitle,
+    sheets: data.sheets || [{ sheetId: 0, title: sheetTitle }],
+    items: parseRowsToNpdItems(data.values || []),
+  };
+}
+
+export async function readNpdFromAppsScript(
+  scriptUrl: string,
+  sheetTitle?: string
+): Promise<AppsScriptInspection> {
+  return inspectAppsScriptConnection(scriptUrl, sheetTitle);
+}
+
+export async function writeNpdToAppsScript(
+  scriptUrl: string,
+  sheetTitle: string,
+  items: NpdItem[]
+): Promise<{
+  spreadsheetId: string;
+  spreadsheetTitle: string;
+  spreadsheetUrl: string;
+  sheetTitle: string;
+}> {
+  const cleanUrl = scriptUrl.trim();
+  if (!isValidAppsScriptUrl(cleanUrl)) {
+    throw new Error('รูปแบบ Apps Script Web App URL ไม่ถูกต้อง');
+  }
+
+  const values = buildStructuredSheetRows(items);
+  let res: Response;
+  try {
+    // Use text/plain so browsers avoid CORS OPTIONS preflight (Apps Script Web Apps do not handle OPTIONS)
+    res = await fetch(cleanUrl, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'text/plain;charset=utf-8',
+      },
+      body: JSON.stringify({
+        sheetTitle,
+        values,
+      }),
+    });
+  } catch {
+    throw new Error(
+      'ส่งข้อมูลไปยัง Apps Script ไม่สำเร็จ กรุณาตรวจสอบการ Deploy แบบ "Anyone" และลองใหม่'
+    );
+  }
+
+  const text = await res.text();
+  if (!res.ok || text.trim().startsWith('<')) {
+    throw new Error(
+      'ไม่สามารถเขียนข้อมูลผ่าน Apps Script ได้ กรุณาตรวจสอบสิทธิ์ผู้ Deploy และตั้งค่า Who has access เป็น "Anyone"'
+    );
+  }
+
+  let data: AppsScriptGetResponse;
+  try {
+    data = JSON.parse(text) as AppsScriptGetResponse;
+  } catch {
+    throw new Error('Apps Script ตอบกลับไม่ถูกต้องหลังบันทึกข้อมูล');
+  }
+
+  if (!data.ok) {
+    throw new Error(data.error || 'Apps Script ไม่สามารถเขียนข้อมูลลงชีตได้');
+  }
+
+  const spreadsheetId = data.spreadsheetId || 'apps-script-sheet';
+  return {
+    spreadsheetId,
+    spreadsheetTitle: data.spreadsheetTitle || 'Google Sheet (Apps Script)',
+    spreadsheetUrl:
+      data.spreadsheetUrl ||
+      (spreadsheetId !== 'apps-script-sheet'
+        ? `https://docs.google.com/spreadsheets/d/${spreadsheetId}/edit`
+        : cleanUrl),
+    sheetTitle: data.sheetTitle || sheetTitle,
+  };
+}
+
+export async function readNpdFromPublicSheet(
+  spreadsheetId: string,
+  sheetTitle?: string
+): Promise<NpdItem[]> {
+  const cleanId = spreadsheetId.trim();
+  const baseUrl = `https://docs.google.com/spreadsheets/d/${encodeURIComponent(
+    cleanId
+  )}/gviz/tq?tqx=out:csv`;
+  const url = sheetTitle?.trim()
+    ? `${baseUrl}&sheet=${encodeURIComponent(sheetTitle.trim())}`
+    : baseUrl;
+
+  let res: Response;
+  try {
+    res = await fetch(url, { method: 'GET' });
+  } catch {
+    throw new Error(
+      'ไม่สามารถดึงข้อมูลจากลิงก์นี้ได้ กรุณาตรวจสอบว่าเปิดแชร์ไฟล์เป็น "ทุกคนที่มีลิงก์สามารถดูได้" (Anyone with the link) หรือใช้โหมด Apps Script แทน'
+    );
+  }
+
+  const text = await res.text();
+  const trimmed = text.trim().toLowerCase();
+  if (
+    !res.ok ||
+    trimmed.startsWith('<!doctype') ||
+    trimmed.startsWith('<html')
+  ) {
+    throw new Error(
+      'สเปรดชีตนี้ยังไม่ได้เปิดแชร์สาธารณะ (Anyone with the link) กรุณาเปิดสิทธิ์การดูใน Google Sheets หรือใช้โหมด Apps Script'
+    );
+  }
+
+  return parseCsvToNpdItems(text);
 }

@@ -14,7 +14,7 @@ interface NpdItemDrawerProps {
 }
 
 const EMPTY_DRAFT = (nextSeq: number): NpdItem => ({
-  id: `npd-${Date.now()}`,
+  id: `npd-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
   seq: nextSeq,
   itemCode: '',
   description: '',
@@ -96,6 +96,9 @@ export const NpdItemDrawer: React.FC<NpdItemDrawerProps> = ({
       role="dialog"
       aria-modal="true"
       aria-labelledby="npd-drawer-title"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
     >
       <div className="flex h-full w-full max-w-xl flex-col border-l border-slate-200 bg-white shadow-xl">
         <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4">
@@ -200,6 +203,11 @@ export const NpdItemDrawer: React.FC<NpdItemDrawerProps> = ({
                   <option value="NEW ITEM">NEW ITEM</option>
                   <option value="NEW LOOK">NEW LOOK</option>
                   <option value="OTHER">OTHER</option>
+                  {draft.type &&
+                    !['NEW ITEM', 'NEW LOOK', 'OTHER'].includes(draft.type) && (
+                      <option value={draft.type}>{draft.type}</option>
+                    )}
+                  {!draft.type && <option value="">ไม่ระบุ</option>}
                 </select>
               </div>
             </div>

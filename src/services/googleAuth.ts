@@ -39,13 +39,20 @@ export const initAuth = (
   });
 };
 
-export const googleSignIn = async (): Promise<{
+export const googleSignIn = async (
+  loginHint?: string
+): Promise<{
   user: User;
   accessToken: string;
 }> => {
   try {
     isSigningIn = true;
-    const result = await signInWithPopup(auth, provider);
+    const signInProvider = new GoogleAuthProvider();
+    SCOPES.forEach((scope) => signInProvider.addScope(scope));
+    if (loginHint) {
+      signInProvider.setCustomParameters({ login_hint: loginHint });
+    }
+    const result = await signInWithPopup(auth, signInProvider);
     const credential = GoogleAuthProvider.credentialFromResult(result);
     if (!credential?.accessToken) {
       throw new Error('ไม่สามารถรับสิทธิ์เข้าถึง Google Sheets ได้ กรุณาลองใหม่อีกครั้ง');

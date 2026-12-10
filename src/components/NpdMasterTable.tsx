@@ -68,6 +68,12 @@ export const NpdMasterTable: React.FC<NpdMasterTableProps> = ({
     return Array.from(set).sort();
   }, [items]);
 
+  const itemTypes = useMemo(() => {
+    const set = new Set<string>(['NEW ITEM', 'NEW LOOK']);
+    items.forEach((i) => i.type && set.add(i.type));
+    return Array.from(set).sort();
+  }, [items]);
+
   const filteredItems = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
 
@@ -213,8 +219,11 @@ export const NpdMasterTable: React.FC<NpdMasterTableProps> = ({
             className="rounded-md border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-700 focus:border-blue-600 focus:outline-none"
           >
             <option value="ALL">ประเภท: ทั้งหมด</option>
-            <option value="NEW ITEM">NEW ITEM</option>
-            <option value="NEW LOOK">NEW LOOK</option>
+            {itemTypes.map((t) => (
+              <option key={t} value={t}>
+                {t}
+              </option>
+            ))}
           </select>
 
           <select

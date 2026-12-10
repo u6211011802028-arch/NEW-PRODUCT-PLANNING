@@ -300,7 +300,7 @@ export const NpdUpdateFormPage: React.FC<NpdUpdateFormPageProps> = ({
     setFormError(null);
     setDraft({
       ...draft,
-      id: `npd-${Date.now()}`,
+      id: `npd-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       seq: items.length + 1,
       itemCode: '',
       description: `${draft.description} (สำเนา)`,
@@ -707,6 +707,11 @@ export const NpdUpdateFormPage: React.FC<NpdUpdateFormPageProps> = ({
                         <option value="NEW ITEM">NEW ITEM</option>
                         <option value="NEW LOOK">NEW LOOK</option>
                         <option value="OTHER">OTHER</option>
+                        {draft.type &&
+                          !['NEW ITEM', 'NEW LOOK', 'OTHER'].includes(
+                            draft.type
+                          ) && <option value={draft.type}>{draft.type}</option>}
+                        {!draft.type && <option value="">ไม่ระบุ</option>}
                       </select>
                     </div>
                   </div>
